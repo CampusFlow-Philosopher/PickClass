@@ -189,6 +189,32 @@
         .thin-scroll::-webkit-scrollbar-thumb:hover {
             background: #94a3b8;
         }
+
+        /* ================= UI 動畫：淡入 / 彈跳 / 側滑 ================= */
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to   { opacity: 1; }
+        }
+
+        @keyframes modalPop {
+            from { opacity: 0; transform: translateY(14px) scale(0.96); }
+            to   { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        @keyframes slideInRight {
+            from { opacity: 0; transform: translateX(48px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+
+        @keyframes stepFadeIn {
+            from { opacity: 0; transform: translateX(18px); }
+            to   { opacity: 1; transform: translateX(0); }
+        }
+
+        .anim-fade-in    { animation: fadeIn .22s ease-out both; }
+        .anim-modal-pop  { animation: modalPop .34s cubic-bezier(.22, 1, .36, 1) both; }
+        .anim-slide-right{ animation: slideInRight .30s cubic-bezier(.22, 1, .36, 1) both; }
+        .anim-step-in    { animation: stepFadeIn .28s ease-out both; }
     </style>
 </head>
 <body class="text-slate-800 antialiased min-h-screen pb-12">
@@ -404,6 +430,50 @@
 
         // AI Prompt 檔案（prompts/transcript_prompt.txt）：以 fetch 讀取，內容快取避免重複請求
         const AI_PROMPT_URL = './prompts/transcript_prompt.txt';
+
+        /* ---------- 首次使用歡迎引導（Onboarding） ---------- */
+        // 已看過引導的旗標（寫入 localStorage，之後不再自動彈出）
+        const ONBOARDING_STORAGE_KEY = 'pickclass_onboarded_v1';
+
+        // 引導 4 步驟內容：下載成績單 → 下載畢業審核表 → 丟給 AI → 貼上 JSON
+        const ONBOARDING_STEPS = [
+            {
+                icon: '👋',
+                title: '歡迎使用 PickClass',
+                desc: 'PickClass 是免費、純前端的排課工具：你的成績單只留在自己的瀏覽器裡，不會上傳到任何伺服器。',
+                points: [
+                    '先從學校校務系統下載「歷年成績單」（PDF 或截圖都可以）',
+                    '把檔案準備好，接下來三步驟都會用到它'
+                ]
+            },
+            {
+                icon: '🎓',
+                title: '順便下載畢業學分審核表',
+                desc: '再下載一份學校的「畢業學分審核表」，AI 才能比對校方訂定的畢業門檻與缺口。',
+                points: [
+                    '若學校沒有提供，可以略過 —— AI 會依成績單推算',
+                    '有了審核表，畢業學分檢核會更精準'
+                ]
+            },
+            {
+                icon: '🤖',
+                title: '複製 Prompt，丟給 AI 轉換',
+                desc: '複製專屬 Prompt，連同「歷年成績單」與「畢業學分審核表」一起貼給 Gemini / ChatGPT，讓 AI 轉成 JSON。',
+                points: [
+                    '點下方按鈕一鍵複製 Prompt',
+                    '把 Prompt 與檔案一起送出，AI 就會回傳 JSON'
+                ]
+            },
+            {
+                icon: '🚀',
+                title: '貼上 JSON，開始排課',
+                desc: '把 AI 產生的 JSON 貼回系統，會自動帶入學校、系所與你的畢業進度，接著就能安心排課。',
+                points: [
+                    '點「立即貼上 JSON 匯入」開啟匯入視窗',
+                    '匯入完成後，頂部的「畢業門檻」側頁就會顯示你的學分缺口'
+                ]
+            }
+        ];
         let aiPromptCache = null;
 
         // 學校名稱正規化：去空白、去除「國立／私立／公立」前綴、英文轉小寫
@@ -1005,8 +1075,44 @@
             const [isBackupOpen, setIsBackupOpen] = useState(false);
             const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
             const [isCreditOpen, setIsCreditOpen] = useState(false);
+            // 畢業門檻側頁抽屜（預設收合，由頂部「畢業門檻」按鈕開啟）
+            const [showGradDrawer, setShowGradDrawer] = useState(false);
+            // 首次使用歡迎引導（Onboarding，共 4 步驟）
+            const [showOnboarding, setShowOnboarding] = useState(() => {
+                try {
+                    return localStorage.getItem(ONBOARDING_STORAGE_KEY) !== '1';
+                } catch (e) {
+                    // 無痕模式 / 權限限制 → 不阻擋使用者，直接略過引導
+                    return false;
+                }
+            });
+            const [onboardStep, setOnboardStep] = useState(0);
             const [confirmTarget, setConfirmTarget] = useState(null); // { course, mode }
             const [activeSlot, setActiveSlot] = useState(null); // { dayId, slotId }
+
+            // 關閉歡迎引導：寫入 localStorage，之後進入本頁不再自動彈出
+            const dismissOnboarding = useCallback(() => {
+                try {
+                    localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
+                } catch (e) {
+                    // 無痕模式 / 權限限制：忽略即可（本次仍會關閉）
+                }
+                setShowOnboarding(false);
+            }, []);
+
+            // ESC 鍵：關閉畢業門檻側頁與歡迎引導
+            useEffect(() => {
+                const onKeyDown = (e) => {
+                    if (e.key !== 'Escape') return;
+                    if (showOnboarding) {
+                        dismissOnboarding();
+                    } else if (showGradDrawer) {
+                        setShowGradDrawer(false);
+                    }
+                };
+                window.addEventListener('keydown', onKeyDown);
+                return () => window.removeEventListener('keydown', onKeyDown);
+            }, [showOnboarding, showGradDrawer, dismissOnboarding]);
 
             // Edit Form State
             const [formData, setFormData] = useState({
@@ -2922,6 +3028,416 @@
                         </div>
                     )}
 
+                    {/* ================= 畢業門檻側頁抽屜 (Drawer) ================= */}
+                    {showGradDrawer && (
+                        <div className="fixed inset-0 z-50 flex justify-end no-print">
+                            <div
+                                className="absolute inset-0 bg-slate-900/25 backdrop-blur-[2px] anim-fade-in"
+                                onMouseDown={() => setShowGradDrawer(false)}
+                            ></div>
+                            <div className="relative w-full max-w-md h-full bg-[#FAF9F6] shadow-2xl rounded-l-3xl overflow-y-auto thin-scroll anim-slide-right">
+                                <div className="sticky top-0 z-10 px-4 py-3 bg-[#FAF9F6]/95 backdrop-blur border-b border-stone-200/80 flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                                            <span className="text-base leading-none">🎓</span> 畢業門檻檢核
+                                        </h3>
+                                        <p className="text-[10px] text-slate-500 mt-0.5">有效學分 = 已修 + 課表內排入</p>
+                                    </div>
+                                    <button
+                                        onClick={() => setShowGradDrawer(false)}
+                                        className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-stone-200/70 transition shrink-0"
+                                        title="關閉（ESC）"
+                                    >
+                                        <i className="fa-solid fa-xmark"></i>
+                                    </button>
+                                </div>
+                                <div className="p-4">
+                                    {/* 學分缺口儀表板 */}
+                                    <Panel
+                                        title="學分缺口儀表板"
+                                        subtitle="有效學分 = 已修 + 課表內排入"
+                                        icon="fa-solid fa-gauge-high"
+                                        right={
+                                            <button
+                                                onClick={() => setIsCreditOpen(true)}
+                                                className="text-[10px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-medium transition"
+                                            >
+                                                設定
+                                            </button>
+                                        }
+                                    >
+                                        <div>
+                                            {/* ===== Phase 11：對稱式雙向疊加開關 ===== */}
+                                            <label data-testid="include-other-toggle" className={`mb-3 flex items-start gap-2 rounded-xl border px-2.5 py-2 cursor-pointer transition ${includeOtherCredits ? 'bg-sky-50 border-sky-200' : 'bg-slate-50 border-slate-200'}`}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={includeOtherCredits}
+                                                    disabled={!otherMeta}
+                                                    onChange={(e) => setIncludeOtherCredits(e.target.checked)}
+                                                    className="mt-0.5 w-3.5 h-3.5 accent-sky-600 shrink-0"
+                                                />
+                                                <span className="min-w-0">
+                                                    <span className={`block text-[10px] font-bold leading-snug ${includeOtherCredits ? 'text-sky-800' : 'text-slate-600'}`}>
+                                                        {otherMeta
+                                                            ? `☑️ 預排模式：疊加「${otherLabel}課表」已選學分`
+                                                            : '此學期未設定配對學期（不啟用疊加）'}
+                                                    </span>
+                                                    <span className="block text-[9px] text-slate-500 mt-0.5">
+                                                        {otherMeta ? `${otherLabel}快照：${otherRolloverCourses.length} 門 / ${otherCredits} 學分` : ''}
+                                                        {includeOtherCredits ? '（已併入下方學分檢核）' : '（目前不計入）'}
+                                                    </span>
+                                                    {otherExcludedCourses.length > 0 && (
+                                                        <span className="block text-[9px] text-amber-700 mt-1 leading-snug">
+                                                            已自動排除 {otherExcludedCourses.length} 門已匯入成績單之課程
+                                                            （{otherExcludedCourses.map(c => c.name).slice(0, 3).join('、')}
+                                                            {otherExcludedCourses.length > 3 ? '…' : ''}），
+                                                            或點此{' '}
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); clearOtherSemester(); }}
+                                                                className="underline font-semibold hover:text-amber-900"
+                                                            >
+                                                                🧹 清空{otherLabel}舊課表
+                                                            </button>
+                                                        </span>
+                                                    )}
+                                                </span>
+                                            </label>
+
+
+                                            {/* ===== 總畢業學分總覽 (Phase 9) ===== */}
+                                            <div data-testid="total-credit-card" className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-blue-50/40 p-3 mb-3">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                                                        <i className="fa-solid fa-graduation-cap text-blue-500 text-[10px]"></i>總畢業學分
+                                                    </span>
+                                                    <span className="text-[10px] font-bold text-slate-500">
+                                                        目標 <b className="text-slate-700">{totalStats.target}</b> 學分
+                                                    </span>
+                                                </div>
+                                                <div className="mt-1 flex items-end justify-between gap-2">
+                                                    <span className="text-[20px] font-bold text-slate-800 leading-none">
+                                                        {totalStats.total}
+                                                        <span className="text-[12px] font-semibold text-slate-400"> / {totalStats.target}</span>
+                                                    </span>
+                                                    <span className={`text-[10px] font-bold ${totalStats.remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                                        {totalStats.remaining > 0 ? `還差 ${totalStats.remaining} 學分` : '已達總畢業學分 ✓'}
+                                                    </span>
+                                                </div>
+                                                <div className="mt-1.5 h-2 rounded-full bg-slate-200/80 overflow-hidden">
+                                                    <div
+                                                        className={`h-full rounded-full transition-all duration-500 ${totalStats.remaining > 0 ? 'bg-blue-500' : 'bg-emerald-500'}`}
+                                                        style={{ width: `${totalStats.target > 0 ? Math.min(100, Math.round((totalStats.total / totalStats.target) * 100)) : 0}%` }}
+                                                    ></div>
+                                                </div>
+                                                <div className="mt-1.5 text-[9px] text-slate-500 leading-snug">
+                                                    {includeOtherCredits ? (
+                                                        <>
+                                                            歷史已修 <b className="text-slate-700">{totalStats.earnedTotal}</b>
+                                                            ＋ {otherLabel}預估 <b className="text-sky-700">{otherCredits}</b>
+                                                            ＋ 本表已選 <b className="text-emerald-700">{stats.totalCredits}</b> 學分
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            已修及格 <b className="text-slate-700">{totalStats.earnedTotal}</b> 學分 ＋ 課表內選課 <b className="text-slate-700">{totalStats.inGridTotal}</b> 學分
+                                                        </>
+                                                    )}
+                                                    {totalStats.overTotal > 0 && (
+                                                        <span className="text-amber-700">（已扣除超修 {totalStats.overTotal} 學分）</span>
+                                                    )}
+                                                </div>
+                                            </div>
+
+                                            {CATEGORIES.map(cat => {
+                                                const g = creditStats.general[cat];
+                                                // 0 學分類別（如體育）以「門數」計算進度
+                                                const byCount = g.targetCount > 0;
+                                                const pct = byCount
+                                                    ? Math.min(100, Math.round((g.count / g.targetCount) * 100))
+                                                    : (g.target > 0 ? Math.min(100, Math.round((g.current / g.target) * 100)) : (g.current > 0 ? 100 : 0));
+                                                const gapText = g.isNeeded
+                                                    ? (byCount ? `還差 ${g.remainingCount} 門` : `還差 ${g.remaining} 學分`)
+                                                    : '已達標';
+                                                return (
+                                                    <div key={cat} className="mb-2.5 last:mb-0">
+                                                        <div className="flex items-center justify-between text-[11px]">
+                                                            <span className="font-semibold text-slate-600">{cat}</span>
+                                                            <span className={`font-bold ${g.isNeeded ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                                                {byCount
+                                                                    ? `${g.count}/${g.targetCount} 門`
+                                                                    : (cat === '系選修'
+                                                                        ? `${g.current}/${g.target} (上限 ${elective.capElective})`
+                                                                        : `${g.current}/${g.target}`)}
+                                                                <span className="ml-1 text-[10px] font-semibold">{gapText}</span>
+                                                            </span>
+                                                        </div>
+                                                        <div className="mt-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                                                            <div
+                                                                className={`h-full rounded-full transition-all duration-500 ${g.isNeeded ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                                                style={{ width: `${pct}%` }}
+                                                            ></div>
+                                                        </div>
+                                                        <div className="text-[9px] text-slate-400 mt-0.5">
+                                                            {cat === '體育'
+                                                                ? `已選 ${g.selectedCount} 門 (${g.inGrid} 學分) ｜ 已修 ${g.earnedCount} 門 / ${g.earned} 學分`
+                                                                : (cat === '系選修'
+                                                                    ? `系內 ${elective.E_in} 學分 ＋ 系外 ${elective.E_out} 學分（採計上限 ${elective.capOut}）｜ 已修 ${elective.earnedIn} 學分 ｜ 課表內 ${elective.inIn + elective.inOut} 學分`
+                                                                    : `已選 ${g.selectedCount} 門 ｜ 課表內 ${g.inGrid} 學分 ｜ 已修 ${g.earned} 學分`)}
+                                                            {cat === '系選修' && elective.overOut > 0 && (
+                                                                <span className="text-amber-700">（系外已修/排入 {elective.E_out_raw} 學分，超修 {elective.overOut} 學分不計入）</span>
+                                                            )}
+                                                            {cat === '系選修' && elective.overTotal > 0 && (
+                                                                <span className="text-amber-700">（選修總額超上限 {elective.overTotal} 學分不計入）</span>
+                                                            )}
+                                                            {g.targetCount > 0 && cat !== '體育' && ` ｜ 門數門檻 ${g.targetCount}`}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+
+                                            {/* 通識三大領域 */}
+                                            <div className="mt-3 pt-3 border-t border-slate-100">
+                                                <div className="flex items-center justify-between text-[11px]">
+                                                    <span className="font-semibold text-slate-600">通識總計</span>
+                                                    <span className={`font-bold ${gen.remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                                        {gen.total}/{gen.target}
+                                                        <span className="ml-1 text-[10px] font-semibold">
+                                                            {gen.remaining > 0 ? `還差 ${gen.remaining} 學分` : '已達標'}
+                                                        </span>
+                                                    </span>
+                                                </div>
+                                                <div className="mt-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
+                                                    <div
+                                                        className={`h-full rounded-full transition-all duration-500 ${gen.remaining > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                                                        style={{ width: `${gen.target > 0 ? Math.min(100, Math.round((gen.total / gen.target) * 100)) : 0}%` }}
+                                                    ></div>
+                                                </div>
+
+                                                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                                                    {GEN_AREAS.map(a => {
+                                                        const ar = gen.areas[a];
+                                                        return (
+                                                            <div
+                                                                key={a}
+                                                                className={`rounded-lg border px-1.5 py-1 text-center transition ${ar.isNeeded ? 'bg-blue-50 border-blue-200' : 'bg-slate-50 border-slate-200 opacity-60'}`}
+                                                                title={`${a}：有效學分 ${ar.current}（已修 ${ar.earned} + 課表內 ${ar.inGrid}），低標 ${ar.min} 學分`}
+                                                            >
+                                                                <div className="text-[9px] text-slate-500">{a}</div>
+                                                                <div className={`text-[13px] font-bold leading-none mt-0.5 ${ar.isNeeded ? 'text-blue-700' : 'text-slate-500'}`}>{ar.current}</div>
+                                                                <div className="text-[8px] text-slate-400 mt-0.5 leading-tight">
+                                                                    （已修{ar.earned}＋課表{ar.inGrid}）
+                                                                </div>
+                                                                <div className="text-[8px] text-slate-400 leading-tight">低標 {ar.min}</div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+
+                                                <div className={`mt-2 text-[10px] leading-relaxed rounded-lg px-2 py-1.5 border ${
+                                                    genNote.tone === 'warn' ? 'bg-rose-50 border-rose-200 text-rose-700'
+                                                        : genNote.tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                                            : 'bg-sky-50 border-sky-200 text-sky-700'}`}>
+                                                    <i className={`fa-solid ${genNote.tone === 'warn' ? 'fa-circle-exclamation' : genNote.tone === 'ok' ? 'fa-circle-check' : 'fa-circle-info'} mr-1`}></i>
+                                                    {genNote.text}
+                                                </div>
+                                                <div className="mt-1.5 text-[9px] text-slate-400 font-mono">
+                                                    T={gen.total} ・ D_total={gen.D_total} ・ D_min={gen.D_min} ・ F={gen.F}
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* 🔍 本系必修未修檢核 */}
+                                        <div data-testid="required-check-panel" className="mt-3 pt-3 border-t border-slate-100">
+                                            <button
+                                                onClick={() => { setShowRequiredCheck(v => !v); setIsCreditOpen(true); setCreditTab('completed'); }}
+                                                className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition text-left"
+                                            >
+                                                <span className="text-[10px] font-bold text-slate-600">
+                                                    <i className="fa-solid fa-magnifying-glass-chart mr-1 text-slate-400"></i>🔍 本系必修未修檢核
+                                                </span>
+                                                <span className={`text-[10px] font-bold shrink-0 ${requiredCheck.totalMissing ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                                    {requiredCheck.totalMissing ? `未修畢 ${requiredCheck.totalMissing} 門` : '全數修畢 ✓'}
+                                                </span>
+                                            </button>
+                                            {showRequiredCheck && (
+                                                <div className="mt-1.5 space-y-2">
+                                                    {/* (1) 本學期有開課・尚未排入 */}
+                                                    <div>
+                                                        <p className="text-[9px] font-bold text-slate-500 mb-0.5">【本學期有開課・尚未排入】</p>
+                                                        {requiredCheck.missing.length === 0 ? (
+                                                            <p className="text-[9px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-1">
+                                                                本學期開課必修已排入
+                                                                {requiredCheck.pendingMissing.length > 0
+                                                                    ? `（尚有跨學期未修必修 ${requiredCheck.pendingMissing.length} 門）`
+                                                                    : ''}
+                                                            </p>
+                                                        ) : (
+                                                            <div className="space-y-0.5">
+                                                                {requiredCheck.missing.map(c => (
+                                                                    <div key={c.id} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-amber-50 border border-amber-200">
+                                                                        <span className="text-[10px] font-bold text-amber-900 truncate">{c.name}</span>
+                                                                        <span className="text-[9px] text-amber-700 font-mono shrink-0">#{c.courseCode}</span>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    {/* (2) 跨學期 / 畢業審核表未修習必修 */}
+                                                    {requiredCheck.pending.length > 0 && (
+                                                        <div>
+                                                            <p className="text-[9px] font-bold text-slate-500 mb-0.5">【跨學期 / 畢業審核表未修習必修】</p>
+                                                            {requiredCheck.pendingMissing.length === 0 ? (
+                                                                <p className="text-[9px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-1">審核表未修習必修已全數修畢或排入課表</p>
+                                                            ) : (
+                                                                <div className="space-y-0.5">
+                                                                    {requiredCheck.pendingMissing.map((p, i) => (
+                                                                        <div key={`${p.name}-${i}`} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-rose-50 border border-rose-200">
+                                                                            <span className="text-[10px] font-bold text-rose-900 truncate">
+                                                                                {p.name}
+                                                                                {p.semesterHint && <span className="text-rose-600 font-normal"> ({p.semesterHint})</span>}
+                                                                            </span>
+                                                                            <span className="text-[9px] text-rose-700 shrink-0">{p.category}</span>
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {/* 🔥 / ⏳ 待重修提醒（跨學期不隱形機制） */}
+                                        {(retakeSplit.inTerm.length > 0 || retakeSplit.crossTerm.length > 0) && (
+                                            <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5">
+                                                {retakeSplit.inTerm.map((it, i) => (
+                                                    <div key={`in-${i}`} className="flex items-start gap-1.5 rounded-lg bg-orange-50 border border-orange-300 px-2 py-1.5">
+                                                        <i className="fa-solid fa-fire text-orange-500 text-[10px] mt-0.5 shrink-0"></i>
+                                                        <p className="text-[10px] text-orange-900 leading-snug">
+                                                            <b>🔥 本學期可重修：{it.name}</b>
+                                                            <span className="text-orange-700">（本學期有開課，已於課程池置頂）</span>
+                                                        </p>
+                                                    </div>
+                                                ))}
+                                                {retakeSplit.crossTerm.map((it, i) => (
+                                                    <div key={`out-${i}`} className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-300 px-2 py-1.5">
+                                                        <i className="fa-solid fa-hourglass-half text-rose-500 text-[10px] mt-0.5 shrink-0"></i>
+                                                        <p className="text-[10px] text-rose-900 leading-snug">
+                                                            <b>⏳ 跨學期/未開課待重修：{it.name}</b>
+                                                            <span className="text-rose-700">
+                                                                （{it.credits}學分・{it.category === '通識' ? `通識-${it.subCategory || ''}` : it.category}）
+                                                                — 本學期未開課，請留意下學期或暑修
+                                                            </span>
+                                                        </p>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </Panel>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ================= 首次使用歡迎引導 (Onboarding) ================= */}
+                    {showOnboarding && (
+                        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 no-print">
+                            <div
+                                className="absolute inset-0 bg-slate-900/30 backdrop-blur-[3px] anim-fade-in"
+                                onMouseDown={dismissOnboarding}
+                            ></div>
+                            <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-stone-200/80 overflow-hidden anim-modal-pop">
+                                <button
+                                    onClick={dismissOnboarding}
+                                    className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-stone-100 transition"
+                                    title="關閉（不再自動彈出）"
+                                >
+                                    <i className="fa-solid fa-xmark"></i>
+                                </button>
+
+                                <div className="px-6 sm:px-7 pt-6 pb-5">
+                                    <div className="flex items-center gap-2.5 mb-4 pr-8">
+                                        <div className="flex items-center gap-1.5">
+                                            {[0, 1, 2, 3].map(i => (
+                                                <span
+                                                    key={i}
+                                                    className={`h-1.5 rounded-full transition-all duration-300 ${i === onboardStep ? 'w-6 bg-blue-500' : (i < onboardStep ? 'w-1.5 bg-blue-300' : 'w-1.5 bg-stone-200')}`}
+                                                ></span>
+                                            ))}
+                                        </div>
+                                        <span className="text-[10px] font-bold text-slate-400">步驟 {onboardStep + 1} / 4</span>
+                                    </div>
+
+                                    <div key={onboardStep} className="anim-step-in">
+                                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-50 to-stone-100 border border-stone-200/70 flex items-center justify-center text-2xl shadow-sm">
+                                            {ONBOARDING_STEPS[onboardStep].icon}
+                                        </div>
+                                        <h3 className="mt-3 text-base font-bold text-slate-800 leading-snug">
+                                            {ONBOARDING_STEPS[onboardStep].title}
+                                        </h3>
+                                        <p className="mt-1.5 text-[12px] text-slate-600 leading-relaxed">
+                                            {ONBOARDING_STEPS[onboardStep].desc}
+                                        </p>
+                                        <ul className="mt-3 space-y-1.5">
+                                            {ONBOARDING_STEPS[onboardStep].points.map((p, i) => (
+                                                <li
+                                                    key={i}
+                                                    className="flex items-start gap-2 text-[11px] text-slate-600 bg-stone-50 border border-stone-200/70 rounded-xl px-2.5 py-1.5 leading-relaxed"
+                                                >
+                                                    <i className="fa-solid fa-circle-check text-emerald-500 text-[10px] mt-0.5 shrink-0"></i>
+                                                    <span>{p}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+
+                                        {onboardStep === 2 && (
+                                            <button
+                                                onClick={handleCopyAiPrompt}
+                                                className="mt-3 w-full px-3 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition flex items-center justify-center gap-2"
+                                            >
+                                                <i className="fa-solid fa-clipboard"></i> 📋 一鍵複製給 AI 的 Prompt
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="px-6 sm:px-7 py-4 bg-stone-50/70 border-t border-stone-200/70 flex items-center justify-between gap-3">
+                                    <button
+                                        onClick={dismissOnboarding}
+                                        className="px-3 py-2 text-slate-500 hover:text-slate-700 hover:bg-stone-100 rounded-xl text-xs font-medium transition"
+                                    >
+                                        跳過，直接查課表
+                                    </button>
+                                    <div className="flex items-center gap-2">
+                                        {onboardStep > 0 && (
+                                            <button
+                                                onClick={() => setOnboardStep(s => Math.max(0, s - 1))}
+                                                className="px-3 py-2 text-slate-600 hover:bg-stone-100 border border-stone-200 rounded-xl text-xs font-medium transition"
+                                            >
+                                                上一步
+                                            </button>
+                                        )}
+                                        {onboardStep < 3 ? (
+                                            <button
+                                                onClick={() => setOnboardStep(s => Math.min(3, s + 1))}
+                                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition"
+                                            >
+                                                下一步 →
+                                            </button>
+                                        ) : (
+                                            <button
+                                                onClick={() => { dismissOnboarding(); setIsCreditOpen(true); setCreditTab('completed'); }}
+                                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition"
+                                            >
+                                                🚀 立即貼上 JSON 匯入
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* ================= 頁頭控制列 ================= */}
                     <header className="mb-4 bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 no-print">
                         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
@@ -2975,6 +3491,17 @@
 
                             <div className="flex items-center gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
                                 <button
+                                    onClick={() => setShowGradDrawer(true)}
+                                    className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition flex items-center gap-1.5"
+                                    title="畢業門檻與學分缺口檢核（側頁）"
+                                >
+                                    <span className="text-sm leading-none">🎓</span> 畢業門檻
+                                    <span className="ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-bold tabular-nums">
+                                        {totalStats.total}/{totalStats.target}
+                                    </span>
+                                </button>
+
+                                <button
                                     onClick={() => setIsCreditOpen(true)}
                                     className="px-3 py-2 text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-medium transition border border-slate-200 flex items-center gap-1.5"
                                     title="設定畢業學分門檻與已修學分"
@@ -3002,6 +3529,14 @@
                                     title="重設課表"
                                 >
                                     <i className="fa-solid fa-trash-can"></i>
+                                </button>
+
+                                <button
+                                    onClick={() => { setOnboardStep(0); setShowOnboarding(true); }}
+                                    className="px-3 py-2 text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-medium transition border border-slate-200 flex items-center gap-1.5"
+                                    title="重新開啟使用教學（4 步驟引導）"
+                                >
+                                    <i className="fa-solid fa-circle-question"></i> 使用教學
                                 </button>
                             </div>
 
@@ -3065,289 +3600,6 @@
 
                         {/* ------------------------- 左側欄 (3/12) ------------------------- */}
                         <aside className="side-col col-span-12 xl:col-span-3 space-y-4 no-print">
-
-                            {/* 學分缺口儀表板 */}
-                            <Panel
-                                title="學分缺口儀表板"
-                                subtitle="有效學分 = 已修 + 課表內排入"
-                                icon="fa-solid fa-gauge-high"
-                                right={
-                                    <button
-                                        onClick={() => setIsCreditOpen(true)}
-                                        className="text-[10px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-medium transition"
-                                    >
-                                        設定
-                                    </button>
-                                }
-                            >
-                                <div>
-                                    {/* ===== Phase 11：對稱式雙向疊加開關 ===== */}
-                                    <label data-testid="include-other-toggle" className={`mb-3 flex items-start gap-2 rounded-xl border px-2.5 py-2 cursor-pointer transition ${includeOtherCredits ? 'bg-sky-50 border-sky-200' : 'bg-slate-50 border-slate-200'}`}>
-                                        <input
-                                            type="checkbox"
-                                            checked={includeOtherCredits}
-                                            disabled={!otherMeta}
-                                            onChange={(e) => setIncludeOtherCredits(e.target.checked)}
-                                            className="mt-0.5 w-3.5 h-3.5 accent-sky-600 shrink-0"
-                                        />
-                                        <span className="min-w-0">
-                                            <span className={`block text-[10px] font-bold leading-snug ${includeOtherCredits ? 'text-sky-800' : 'text-slate-600'}`}>
-                                                {otherMeta
-                                                    ? `☑️ 預排模式：疊加「${otherLabel}課表」已選學分`
-                                                    : '此學期未設定配對學期（不啟用疊加）'}
-                                            </span>
-                                            <span className="block text-[9px] text-slate-500 mt-0.5">
-                                                {otherMeta ? `${otherLabel}快照：${otherRolloverCourses.length} 門 / ${otherCredits} 學分` : ''}
-                                                {includeOtherCredits ? '（已併入下方學分檢核）' : '（目前不計入）'}
-                                            </span>
-                                            {otherExcludedCourses.length > 0 && (
-                                                <span className="block text-[9px] text-amber-700 mt-1 leading-snug">
-                                                    已自動排除 {otherExcludedCourses.length} 門已匯入成績單之課程
-                                                    （{otherExcludedCourses.map(c => c.name).slice(0, 3).join('、')}
-                                                    {otherExcludedCourses.length > 3 ? '…' : ''}），
-                                                    或點此{' '}
-                                                    <button
-                                                        type="button"
-                                                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); clearOtherSemester(); }}
-                                                        className="underline font-semibold hover:text-amber-900"
-                                                    >
-                                                        🧹 清空{otherLabel}舊課表
-                                                    </button>
-                                                </span>
-                                            )}
-                                        </span>
-                                    </label>
-
-
-                                    {/* ===== 總畢業學分總覽 (Phase 9) ===== */}
-                                    <div data-testid="total-credit-card" className="rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-blue-50/40 p-3 mb-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
-                                                <i className="fa-solid fa-graduation-cap text-blue-500 text-[10px]"></i>總畢業學分
-                                            </span>
-                                            <span className="text-[10px] font-bold text-slate-500">
-                                                目標 <b className="text-slate-700">{totalStats.target}</b> 學分
-                                            </span>
-                                        </div>
-                                        <div className="mt-1 flex items-end justify-between gap-2">
-                                            <span className="text-[20px] font-bold text-slate-800 leading-none">
-                                                {totalStats.total}
-                                                <span className="text-[12px] font-semibold text-slate-400"> / {totalStats.target}</span>
-                                            </span>
-                                            <span className={`text-[10px] font-bold ${totalStats.remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-                                                {totalStats.remaining > 0 ? `還差 ${totalStats.remaining} 學分` : '已達總畢業學分 ✓'}
-                                            </span>
-                                        </div>
-                                        <div className="mt-1.5 h-2 rounded-full bg-slate-200/80 overflow-hidden">
-                                            <div
-                                                className={`h-full rounded-full transition-all duration-500 ${totalStats.remaining > 0 ? 'bg-blue-500' : 'bg-emerald-500'}`}
-                                                style={{ width: `${totalStats.target > 0 ? Math.min(100, Math.round((totalStats.total / totalStats.target) * 100)) : 0}%` }}
-                                            ></div>
-                                        </div>
-                                        <div className="mt-1.5 text-[9px] text-slate-500 leading-snug">
-                                            {includeOtherCredits ? (
-                                                <>
-                                                    歷史已修 <b className="text-slate-700">{totalStats.earnedTotal}</b>
-                                                    ＋ {otherLabel}預估 <b className="text-sky-700">{otherCredits}</b>
-                                                    ＋ 本表已選 <b className="text-emerald-700">{stats.totalCredits}</b> 學分
-                                                </>
-                                            ) : (
-                                                <>
-                                                    已修及格 <b className="text-slate-700">{totalStats.earnedTotal}</b> 學分 ＋ 課表內選課 <b className="text-slate-700">{totalStats.inGridTotal}</b> 學分
-                                                </>
-                                            )}
-                                            {totalStats.overTotal > 0 && (
-                                                <span className="text-amber-700">（已扣除超修 {totalStats.overTotal} 學分）</span>
-                                            )}
-                                        </div>
-                                    </div>
-
-                                    {CATEGORIES.map(cat => {
-                                        const g = creditStats.general[cat];
-                                        // 0 學分類別（如體育）以「門數」計算進度
-                                        const byCount = g.targetCount > 0;
-                                        const pct = byCount
-                                            ? Math.min(100, Math.round((g.count / g.targetCount) * 100))
-                                            : (g.target > 0 ? Math.min(100, Math.round((g.current / g.target) * 100)) : (g.current > 0 ? 100 : 0));
-                                        const gapText = g.isNeeded
-                                            ? (byCount ? `還差 ${g.remainingCount} 門` : `還差 ${g.remaining} 學分`)
-                                            : '已達標';
-                                        return (
-                                            <div key={cat} className="mb-2.5 last:mb-0">
-                                                <div className="flex items-center justify-between text-[11px]">
-                                                    <span className="font-semibold text-slate-600">{cat}</span>
-                                                    <span className={`font-bold ${g.isNeeded ? 'text-amber-600' : 'text-emerald-600'}`}>
-                                                        {byCount
-                                                            ? `${g.count}/${g.targetCount} 門`
-                                                            : (cat === '系選修'
-                                                                ? `${g.current}/${g.target} (上限 ${elective.capElective})`
-                                                                : `${g.current}/${g.target}`)}
-                                                        <span className="ml-1 text-[10px] font-semibold">{gapText}</span>
-                                                    </span>
-                                                </div>
-                                                <div className="mt-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
-                                                    <div
-                                                        className={`h-full rounded-full transition-all duration-500 ${g.isNeeded ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                                                        style={{ width: `${pct}%` }}
-                                                    ></div>
-                                                </div>
-                                                <div className="text-[9px] text-slate-400 mt-0.5">
-                                                    {cat === '體育'
-                                                        ? `已選 ${g.selectedCount} 門 (${g.inGrid} 學分) ｜ 已修 ${g.earnedCount} 門 / ${g.earned} 學分`
-                                                        : (cat === '系選修'
-                                                            ? `系內 ${elective.E_in} 學分 ＋ 系外 ${elective.E_out} 學分（採計上限 ${elective.capOut}）｜ 已修 ${elective.earnedIn} 學分 ｜ 課表內 ${elective.inIn + elective.inOut} 學分`
-                                                            : `已選 ${g.selectedCount} 門 ｜ 課表內 ${g.inGrid} 學分 ｜ 已修 ${g.earned} 學分`)}
-                                                    {cat === '系選修' && elective.overOut > 0 && (
-                                                        <span className="text-amber-700">（系外已修/排入 {elective.E_out_raw} 學分，超修 {elective.overOut} 學分不計入）</span>
-                                                    )}
-                                                    {cat === '系選修' && elective.overTotal > 0 && (
-                                                        <span className="text-amber-700">（選修總額超上限 {elective.overTotal} 學分不計入）</span>
-                                                    )}
-                                                    {g.targetCount > 0 && cat !== '體育' && ` ｜ 門數門檻 ${g.targetCount}`}
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-
-                                    {/* 通識三大領域 */}
-                                    <div className="mt-3 pt-3 border-t border-slate-100">
-                                        <div className="flex items-center justify-between text-[11px]">
-                                            <span className="font-semibold text-slate-600">通識總計</span>
-                                            <span className={`font-bold ${gen.remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-                                                {gen.total}/{gen.target}
-                                                <span className="ml-1 text-[10px] font-semibold">
-                                                    {gen.remaining > 0 ? `還差 ${gen.remaining} 學分` : '已達標'}
-                                                </span>
-                                            </span>
-                                        </div>
-                                        <div className="mt-1 h-1.5 rounded-full bg-slate-200/80 overflow-hidden">
-                                            <div
-                                                className={`h-full rounded-full transition-all duration-500 ${gen.remaining > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                                                style={{ width: `${gen.target > 0 ? Math.min(100, Math.round((gen.total / gen.target) * 100)) : 0}%` }}
-                                            ></div>
-                                        </div>
-
-                                        <div className="mt-2 grid grid-cols-3 gap-1.5">
-                                            {GEN_AREAS.map(a => {
-                                                const ar = gen.areas[a];
-                                                return (
-                                                    <div
-                                                        key={a}
-                                                        className={`rounded-lg border px-1.5 py-1 text-center transition ${ar.isNeeded ? 'bg-blue-50 border-blue-200' : 'bg-slate-50 border-slate-200 opacity-60'}`}
-                                                        title={`${a}：有效學分 ${ar.current}（已修 ${ar.earned} + 課表內 ${ar.inGrid}），低標 ${ar.min} 學分`}
-                                                    >
-                                                        <div className="text-[9px] text-slate-500">{a}</div>
-                                                        <div className={`text-[13px] font-bold leading-none mt-0.5 ${ar.isNeeded ? 'text-blue-700' : 'text-slate-500'}`}>{ar.current}</div>
-                                                        <div className="text-[8px] text-slate-400 mt-0.5 leading-tight">
-                                                            （已修{ar.earned}＋課表{ar.inGrid}）
-                                                        </div>
-                                                        <div className="text-[8px] text-slate-400 leading-tight">低標 {ar.min}</div>
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-
-                                        <div className={`mt-2 text-[10px] leading-relaxed rounded-lg px-2 py-1.5 border ${
-                                            genNote.tone === 'warn' ? 'bg-rose-50 border-rose-200 text-rose-700'
-                                                : genNote.tone === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                                    : 'bg-sky-50 border-sky-200 text-sky-700'}`}>
-                                            <i className={`fa-solid ${genNote.tone === 'warn' ? 'fa-circle-exclamation' : genNote.tone === 'ok' ? 'fa-circle-check' : 'fa-circle-info'} mr-1`}></i>
-                                            {genNote.text}
-                                        </div>
-                                        <div className="mt-1.5 text-[9px] text-slate-400 font-mono">
-                                            T={gen.total} ・ D_total={gen.D_total} ・ D_min={gen.D_min} ・ F={gen.F}
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {/* 🔍 本系必修未修檢核 */}
-                                <div data-testid="required-check-panel" className="mt-3 pt-3 border-t border-slate-100">
-                                    <button
-                                        onClick={() => { setShowRequiredCheck(v => !v); setIsCreditOpen(true); setCreditTab('completed'); }}
-                                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition text-left"
-                                    >
-                                        <span className="text-[10px] font-bold text-slate-600">
-                                            <i className="fa-solid fa-magnifying-glass-chart mr-1 text-slate-400"></i>🔍 本系必修未修檢核
-                                        </span>
-                                        <span className={`text-[10px] font-bold shrink-0 ${requiredCheck.totalMissing ? 'text-amber-600' : 'text-emerald-600'}`}>
-                                            {requiredCheck.totalMissing ? `未修畢 ${requiredCheck.totalMissing} 門` : '全數修畢 ✓'}
-                                        </span>
-                                    </button>
-                                    {showRequiredCheck && (
-                                        <div className="mt-1.5 space-y-2">
-                                            {/* (1) 本學期有開課・尚未排入 */}
-                                            <div>
-                                                <p className="text-[9px] font-bold text-slate-500 mb-0.5">【本學期有開課・尚未排入】</p>
-                                                {requiredCheck.missing.length === 0 ? (
-                                                    <p className="text-[9px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-1">
-                                                        本學期開課必修已排入
-                                                        {requiredCheck.pendingMissing.length > 0
-                                                            ? `（尚有跨學期未修必修 ${requiredCheck.pendingMissing.length} 門）`
-                                                            : ''}
-                                                    </p>
-                                                ) : (
-                                                    <div className="space-y-0.5">
-                                                        {requiredCheck.missing.map(c => (
-                                                            <div key={c.id} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-amber-50 border border-amber-200">
-                                                                <span className="text-[10px] font-bold text-amber-900 truncate">{c.name}</span>
-                                                                <span className="text-[9px] text-amber-700 font-mono shrink-0">#{c.courseCode}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                            {/* (2) 跨學期 / 畢業審核表未修習必修 */}
-                                            {requiredCheck.pending.length > 0 && (
-                                                <div>
-                                                    <p className="text-[9px] font-bold text-slate-500 mb-0.5">【跨學期 / 畢業審核表未修習必修】</p>
-                                                    {requiredCheck.pendingMissing.length === 0 ? (
-                                                        <p className="text-[9px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-1">審核表未修習必修已全數修畢或排入課表</p>
-                                                    ) : (
-                                                        <div className="space-y-0.5">
-                                                            {requiredCheck.pendingMissing.map((p, i) => (
-                                                                <div key={`${p.name}-${i}`} className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-rose-50 border border-rose-200">
-                                                                    <span className="text-[10px] font-bold text-rose-900 truncate">
-                                                                        {p.name}
-                                                                        {p.semesterHint && <span className="text-rose-600 font-normal"> ({p.semesterHint})</span>}
-                                                                    </span>
-                                                                    <span className="text-[9px] text-rose-700 shrink-0">{p.category}</span>
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-
-                                {/* 🔥 / ⏳ 待重修提醒（跨學期不隱形機制） */}
-                                {(retakeSplit.inTerm.length > 0 || retakeSplit.crossTerm.length > 0) && (
-                                    <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5">
-                                        {retakeSplit.inTerm.map((it, i) => (
-                                            <div key={`in-${i}`} className="flex items-start gap-1.5 rounded-lg bg-orange-50 border border-orange-300 px-2 py-1.5">
-                                                <i className="fa-solid fa-fire text-orange-500 text-[10px] mt-0.5 shrink-0"></i>
-                                                <p className="text-[10px] text-orange-900 leading-snug">
-                                                    <b>🔥 本學期可重修：{it.name}</b>
-                                                    <span className="text-orange-700">（本學期有開課，已於課程池置頂）</span>
-                                                </p>
-                                            </div>
-                                        ))}
-                                        {retakeSplit.crossTerm.map((it, i) => (
-                                            <div key={`out-${i}`} className="flex items-start gap-1.5 rounded-lg bg-rose-50 border border-rose-300 px-2 py-1.5">
-                                                <i className="fa-solid fa-hourglass-half text-rose-500 text-[10px] mt-0.5 shrink-0"></i>
-                                                <p className="text-[10px] text-rose-900 leading-snug">
-                                                    <b>⏳ 跨學期/未開課待重修：{it.name}</b>
-                                                    <span className="text-rose-700">
-                                                        （{it.credits}學分・{it.category === '通識' ? `通識-${it.subCategory || ''}` : it.category}）
-                                                        — 本學期未開課，請留意下學期或暑修
-                                                    </span>
-                                                </p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                )}
-                            </Panel>
 
                             {/* 共同/其他 待補課程池 */}
                             <Panel
