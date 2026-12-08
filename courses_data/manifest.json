@@ -14,17 +14,12 @@
       "scheduleConfig": {
         "morningStart": "08:10",
         "afternoonPeriod": 5,
-        "afternoonStart": "13:10",
+        "afternoonStart": "13:30",
         "classMinutes": 50,
         "breakMinutes": 10,
         "defaultPeriods": 9,
         "maxPeriod": 13,
         "customTimes": {
-          "5": "13:30 - 14:20",
-          "6": "14:30 - 15:20",
-          "7": "15:30 - 16:20",
-          "8": "16:30 - 17:20",
-          "9": "17:30 - 18:20",
           "10": "18:30 - 19:20",
           "11": "19:30 - 20:20",
           "12": "20:30 - 21:20",

@@ -14,13 +14,8 @@
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
     <!-- ============ 課程資料層 (Data Layer) ============
-         以 <script> 掛載 window.COURSE_DB，確保 file:// 協定直開時不受 CORS 阻擋。
-         規格請見 ./courses_data/README.md -->
-    <script src="./courses_data/courses_db.js"></script>
-    <!-- Phase 10：114 下學期預估課程庫（與上學期 COURSE_DB 並存，不互相覆蓋） -->
-    <script src="./courses_data/courses_db_114_2.js"></script>
-    <!-- Phase 12：115 下學期課程庫（由 115下課程查詢結果.txt 轉換；選課代碼為暫時代碼 TMP1152-xxx） -->
-    <script src="./courses_data/courses_db_115_2.js"></script>
+         課程資料改由 courses_data/manifest.json + 各學期 JSON 於啟動時以 fetch() 動態載入，
+         不再以 <script> 掛載全域課程庫變數（舊的課程庫 JS 已移除）。 -->
 
     <script>
         tailwind.config = {
@@ -219,27 +214,70 @@
             { id: 7, name: '週日' }
         ];
 
-        const SLOTS = [
-            { id: 1, time: '08:10 - 09:00' },
-            { id: 2, time: '09:10 - 10:00' },
-            { id: 3, time: '10:10 - 11:00' },
-            { id: 4, time: '11:10 - 12:00' },
-            // Lunch break is rendered dynamically after slot 4
-            { id: 5, time: '13:30 - 14:20' },
-            { id: 6, time: '14:30 - 15:20' },
-            { id: 7, time: '15:30 - 16:20' },
-            { id: 8, time: '16:30 - 17:20' },
-            { id: 9, time: '17:30 - 18:20' },
-            { id: 10, time: '18:30 - 19:20' },
-            // 夜間節次（真實資料有課程排到第 11~13 節）
-            { id: 11, time: '19:30 - 20:20' },
-            { id: 12, time: '20:30 - 21:20' },
-            { id: 13, time: '21:30 - 22:20' }
-        ];
+        /* ---------- 節次時間：依各校 scheduleConfig 動態推算 ---------- */
+
+        // 金大預設節次設定（manifest.json 尚未載入時的 fallback）
+        const DEFAULT_SCHEDULE_CONFIG = {
+            morningStart: '08:10',
+            afternoonPeriod: 5,
+            afternoonStart: '13:30',
+            classMinutes: 50,
+            breakMinutes: 10,
+            defaultPeriods: 9,
+            maxPeriod: 13,
+            customTimes: {
+                '10': '18:30 - 19:20',
+                '11': '19:30 - 20:20',
+                '12': '20:30 - 21:20',
+                '13': '21:30 - 22:20'
+            }
+        };
+
+        // 'HH:MM' → 距 midnight 的分鐘數（格式不符回傳 NaN）
+        const timeToMinutes = (t) => {
+            const m = /^(\d{1,2}):(\d{2})$/.exec(String(t == null ? '' : t).trim());
+            return m ? (Number(m[1]) * 60 + Number(m[2])) : NaN;
+        };
+
+        // 距 midnight 的分鐘數 → 'HH:MM'
+        const minutesToTime = (min) => {
+            const mm = ((min % 60) + 60) % 60;
+            const hh = Math.floor(min / 60);
+            return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+        };
+
+        // 依 scheduleConfig 推算第 1 ~ maxPeriod 節的上課時間
+        //   1 ~ afternoonPeriod-1 節：自 morningStart 起，每節 classMinutes + breakMinutes
+        //   afternoonPeriod ~ maxPeriod 節：自 afternoonStart 起，間隔同上
+        //   customTimes[id] 存在時優先採用
+        function buildSlotsFromConfig(cfg) {
+            const conf = Object.assign({}, DEFAULT_SCHEDULE_CONFIG, cfg || {});
+            const classMinutes = Number(conf.classMinutes) || 50;
+            const breakMinutes = Number(conf.breakMinutes) || 10;
+            const maxPeriod = Number(conf.maxPeriod) || 13;
+            const afternoonPeriod = Number(conf.afternoonPeriod) || 5;
+            const custom = conf.customTimes || {};
+            const slots = [];
+            let cursor = timeToMinutes(conf.morningStart);
+            for (let id = 1; id <= maxPeriod; id++) {
+                if (id === afternoonPeriod) {
+                    const af = timeToMinutes(conf.afternoonStart);
+                    if (!Number.isNaN(af)) cursor = af;
+                }
+                const start = cursor;
+                const end = start + classMinutes;
+                const customTime = custom[String(id)];
+                slots.push({
+                    id: id,
+                    time: customTime ? String(customTime) : (minutesToTime(start) + ' - ' + minutesToTime(end))
+                });
+                cursor = end + breakMinutes;
+            }
+            return slots;
+        }
 
         // 緊湊模式（預設）與完整模式（展開週末與夜間）
         const COMPACT_DAY_COUNT = 5;
-        const COMPACT_SLOT_COUNT = 10;
 
         // 8 款莫蘭迪/Pastel 質感配色設定
         const COLOR_PRESETS = [
@@ -356,16 +394,8 @@
 
         /* ---------- 學校註冊表 / 學校與系所比對工具 ---------- */
 
-        // 已收錄課表內容的學校（id → 課表資料庫對應）
-        const SCHOOL_CATALOG = [
-            {
-                id: 'NQU',
-                name: '國立金門大學',
-                aliases: ['金門大學', '金大', 'NQU', 'National Quemoy University'],
-                defaultSemester: 'sem2',
-                semesters: ['sem1', 'sem2', 'sem_114_2']
-            }
-        ];
+        // 已收錄課表內容的學校 → 由 courses_data/manifest.json 於啟動時 fetch 載入
+        //   （manifest.json 尚未載入或載入失敗時，改用 FALLBACK_SCHOOLS 內建最小設定）
 
         // 維護者信箱（防爬蟲：原始碼中不直接出現完整信箱字串）
         function getMaintainerEmail() {
@@ -382,13 +412,14 @@
             .replace(/^(國立|私立|公立)/, '')
             .toLowerCase();
 
-        // 比對學校名稱：命中回傳 SCHOOL_CATALOG 物件，否則 null
-        //   空字串 → 預設視為第一個收錄學校（不觸發缺校提示）
-        function matchSchool(input) {
+        // 比對學校名稱：命中回傳 manifest 學校的物件，否則 null
+        //   空字串 → 回傳 null（未匯入 JSON 前不預設任何學校，避免誤觸缺校提示）
+        function matchSchool(input, schools) {
+            const list = Array.isArray(schools) ? schools : [];
             const raw = String(input == null ? '' : input).trim();
-            if (!raw) return SCHOOL_CATALOG[0] || null;
+            if (!raw) return null;
             const key = normalizeSchoolName(raw);
-            for (const s of SCHOOL_CATALOG) {
+            for (const s of list) {
                 const candidates = [s.name].concat(s.aliases || []).map(normalizeSchoolName);
                 if (candidates.indexOf(key) !== -1) return s;
             }
@@ -470,48 +501,70 @@
         const INCLUDE_SEM1_KEY = STORAGE_KEY + '_include_sem1';
         // Phase 11：對稱式雙向疊加開關（每個學期各自記憶）
         const INCLUDE_OTHER_KEY = STORAGE_KEY + '_include_other';
-        // Phase 12：多學期清單（sem1 / sem2 / sem_114_2 各有獨立資料庫與存檔）
-        const SEMESTER_META = {
-            sem1: {
-                key: 'sem1',
-                label: '☀️ 上學期課表 (115-1 現況)',
-                short: '上學期',
-                dbVar: 'COURSE_DB',
-                storageKey: STORAGE_KEY,
-                overlayPartner: 'sem2',          // 「疊加另一學期」時搭配的學期
-                defaultTitle: '115 學年度 第一學期 課程預估表',
-                dbLabel: '115-1 現況課程庫',
-                accent: 'amber',
-                hint: ''
-            },
-            sem2: {
-                key: 'sem2',
-                label: '❄️ 下學期課表 (115 下)',
-                short: '下學期',
-                dbVar: 'COURSE_DB_115_2',
-                storageKey: SEM_115_2_STORAGE_KEY,
-                overlayPartner: 'sem1',
-                defaultTitle: '115 學年度 第二學期 預排課表',
-                dbLabel: '115-2 課程庫（暫時代碼）',
-                accent: 'sky',
-                hint: 'ⓘ 115 下課程庫的「選課代碼」為暫時代碼（TMP1152-xxx）；待校方公布正式選課代碼後重跑 courses_data/convert_txt.py 即自動更新。'
-            },
-            sem_114_2: {
-                key: 'sem_114_2',
-                label: '🗄️ 114 下學期課表',
-                short: '114 下',
-                dbVar: 'COURSE_DB_114_2',
-                storageKey: SEM2_STORAGE_KEY,
-                overlayPartner: 'sem1',
-                defaultTitle: '114 學年度 第二學期 預排課表',
-                dbLabel: '114-2 預估課程庫',
-                accent: 'violet',
-                hint: 'ⓘ 114 下為先前學期的預估課程庫（正式選課代碼），僅供對照參考。'
+        // Phase 13：多學期清單 → 改由 manifest.json 的 schools[].terms 動態建立
+        //   學期中繼資料（key = term.id）、切換順序、存檔 key、節次設定皆來自 manifest
+        const MANIFEST_URL = './courses_data/manifest.json';
+
+        // 由 manifest 的 terms 建立學期中繼資料（key = term.id）
+        function buildSemesterMetaMap(terms) {
+            const map = {};
+            (Array.isArray(terms) ? terms : []).forEach((t, i) => {
+                if (!t || !t.id) return;
+                map[t.id] = {
+                    key: t.id,
+                    legacyKey: t.legacyKey || '',
+                    label: t.label || t.id,
+                    short: t.shortLabel || t.label || t.id,
+                    file: t.file || '',
+                    storageKey: t.storageKey || (STORAGE_KEY + '_' + t.id),
+                    overlayPartner: t.overlayPartner || '',
+                    defaultTitle: t.defaultTitle || t.label || t.id,
+                    dbLabel: t.shortLabel || t.label || t.id,
+                    accent: ['amber', 'sky', 'violet', 'emerald'][i % 4],
+                    hint: t.hasTempCodes
+                        ? 'ⓘ 115 下課程庫的「選課代碼」為暫時代碼（TMP1152-xxx）；待校方公布正式選課代碼後重跑 courses_data/convert_txt.py 即自動更新。'
+                        : ''
+                };
+            });
+            return map;
+        }
+
+        // manifest.json 載入前（載入失敗時）的最小 fallback 設定
+        const FALLBACK_TERM_ID = 'NQU_115_1';
+        const FALLBACK_SCHOOLS = [
+            {
+                id: 'NQU',
+                name: '國立金門大學',
+                aliases: ['金門大學', '金大', 'NQU', 'National Quemoy University'],
+                defaultTerm: 'NQU_115_2',
+                scheduleConfig: DEFAULT_SCHEDULE_CONFIG,
+                terms: [
+                    {
+                        id: 'NQU_115_1', legacyKey: 'sem1',
+                        label: '☀️ 上學期課表 (115-1 現況)', shortLabel: '115-1',
+                        defaultTitle: '115 學年度 第一學期 課程預估表',
+                        file: './courses_data/NQU_115_1.json', storageKey: STORAGE_KEY,
+                        overlayPartner: 'NQU_115_2', hasTempCodes: false
+                    },
+                    {
+                        id: 'NQU_115_2', legacyKey: 'sem2',
+                        label: '❄️ 下學期課表 (115 下)', shortLabel: '115-2',
+                        defaultTitle: '115 學年度 第二學期 預排課表',
+                        file: './courses_data/NQU_115_2.json', storageKey: SEM_115_2_STORAGE_KEY,
+                        overlayPartner: 'NQU_115_1', hasTempCodes: true
+                    },
+                    {
+                        id: 'NQU_114_2', legacyKey: 'sem_114_2',
+                        label: '🗄️ 114 下學期課表', shortLabel: '114-2',
+                        defaultTitle: '114 學年度 第二學期 預排課表',
+                        file: './courses_data/NQU_114_2.json', storageKey: SEM2_STORAGE_KEY,
+                        overlayPartner: 'NQU_115_1', hasTempCodes: false
+                    }
+                ]
             }
-        };
-        // 學期切換器顯示順序
-        const SEMESTER_ORDER = ['sem1', 'sem2', 'sem_114_2'];
-        const DEFAULT_TITLE = SEMESTER_META.sem1.defaultTitle;
+        ];
+        const FALLBACK_SEMESTER_META = buildSemesterMetaMap(FALLBACK_SCHOOLS[0].terms);
+        const DEFAULT_TITLE = '115 學年度 第一學期 課程預估表';
 
         const DEFAULT_CREDIT_CONFIG = {
             // 版本號：Phase 7 = 7、Phase 9 = 9。用於舊版 localStorage 設定的自動遷移
@@ -617,7 +670,8 @@
         const DEFAULT_USER_PROFILE = {
             studentDepartment: '資訊工程學系',
             // 學校（尚未收錄的學校會於右側顯示「尚未收錄＋寄信投稿」提示卡）
-            school: '國立金門大學',
+            //   未匯入 JSON 前維持空字串：不預設校名，也不誤觸缺校提示卡
+            school: '',
             // 校務系統「畢業學分審核表」的官方實得學分（null = 未提供 → 改用明細加總）
             officialEarned: null,
             // 畢業審核表「未修習必修」清單
@@ -889,18 +943,20 @@
 
         function CourseApp() {
             /* ---------- 4.1 State ---------- */
-            // Phase 10：目前學期（sem1 = 上學期 COURSE_DB、sem2 = 下學期 COURSE_DB_115_2）
-            // Phase 12：支援多學期（sem1 / sem2 / sem_114_2），每學期各自獨立資料庫與存檔
-            const [semester, setSemester] = useState('sem1');
-            // 各學期課表快照（供「對稱式雙向疊加」使用；key = SEMESTER_META 的 key）
-            const [semDataMap, setSemDataMap] = useState({
-                sem1: { grid: {}, courses: {}, backupList: [] },
-                sem2: { grid: {}, courses: {}, backupList: [] },
-                sem_114_2: { grid: {}, courses: {}, backupList: [] }
-            });
-            // Phase 11：對稱式雙向疊加開關 —— 每個學期各自記憶
-            //   sem1（預排下學年上學期時）預設 false、sem2（預排下學期時）預設 true
-            const [includeOtherMap, setIncludeOtherMap] = useState({ sem1: false, sem2: true, sem_114_2: false });
+            // Phase 13：學校 / 學期 / 節次設定改由 courses_data/manifest.json 動態載入
+            const [manifestSchools, setManifestSchools] = useState(FALLBACK_SCHOOLS);
+            const [manifestLoaded, setManifestLoaded] = useState(false);
+            // 課程資料庫快取：{ [termId]: Course[] }
+            const dbCache = useRef({});
+            // 目前學期的課程資料（依 activeMeta.file 以 fetch 載入）
+            const [activeDb, setActiveDb] = useState([]);
+            const [isLoadingDb, setIsLoadingDb] = useState(false);
+            // 目前學期（term.id，例如 NQU_115_1）
+            const [semester, setSemester] = useState(FALLBACK_TERM_ID);
+            // 各學期課表快照（供「對稱式雙向疊加」使用；key = term.id）
+            const [semDataMap, setSemDataMap] = useState({});
+            // Phase 11：對稱式雙向疊加開關 —— 每個學期各自記憶（key = term.id）
+            const [includeOtherMap, setIncludeOtherMap] = useState({});
             const includeOtherCredits = !!includeOtherMap[semester];
             const setIncludeOtherCredits = useCallback((v) => {
                 setIncludeOtherMap(m => ({ ...m, [semester]: !!v }));
@@ -998,17 +1054,106 @@
 
             /* ---------- 4.2 資料層：載入 / 儲存 ---------- */
 
-            // 資料來源：
-            //   上學期   → window.COURSE_DB（courses_data/courses_db.js）
-            //   下學期   → window.COURSE_DB_115_2（courses_data/courses_db_115_2.js）
-            //   114 下   → window.COURSE_DB_114_2（courses_data/courses_db_114_2.js）
-            const activeMeta = SEMESTER_META[semester] || SEMESTER_META.sem1;
-            const DB = useMemo(() => {
-                const raw = (typeof window !== 'undefined' && Array.isArray(window[activeMeta.dbVar]))
-                    ? window[activeMeta.dbVar]
-                    : [];
-                return raw.map(c => ({ ...c, uid: c.id, isCustom: false }));
-            }, [activeMeta.dbVar]);
+            // manifest.json → 學校清單（學校、學期、節次設定皆由此驅動）
+            useEffect(() => {
+                let cancelled = false;
+                fetch(MANIFEST_URL)
+                    .then((res) => {
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        return res.json();
+                    })
+                    .then((data) => {
+                        if (cancelled) return;
+                        const schools = Array.isArray(data && data.schools) ? data.schools : [];
+                        if (!schools.length) return;
+                        setManifestSchools(schools);
+                        setManifestLoaded(true);
+                    })
+                    .catch((e) => {
+                        if (cancelled) return;
+                        console.warn('manifest.json 載入失敗，改用內建預設設定', e);
+                    });
+                return () => { cancelled = true; };
+            }, []);
+
+            // 學校清單（manifest 尚未載入時使用內建 fallback）
+            const schoolPool = useMemo(
+                () => (manifestSchools && manifestSchools.length ? manifestSchools : FALLBACK_SCHOOLS),
+                [manifestSchools]
+            );
+
+            // 目前學校（命中使用者填寫的校名；否則回退至 manifest 第一間學校）
+            const activeSchool = useMemo(() => {
+                const matched = matchSchool(userProfile.school, schoolPool);
+                if (matched) return matched;
+                return schoolPool[0] || FALLBACK_SCHOOLS[0];
+            }, [schoolPool, userProfile.school]);
+
+            // 學期清單（term.id）與學期中繼資料（key = term.id）
+            const semesterOrder = useMemo(
+                () => ((activeSchool && activeSchool.terms) || []).map(t => t.id).filter(Boolean),
+                [activeSchool]
+            );
+            const semesterMetaMap = useMemo(
+                () => buildSemesterMetaMap((activeSchool && activeSchool.terms) || []),
+                [activeSchool]
+            );
+            // 舊版學期 key（sem1 / sem2 / sem_114_2）→ manifest 的 term.id
+            const legacyTermIdMap = useMemo(() => {
+                const m = {};
+                Object.keys(semesterMetaMap).forEach(id => {
+                    const legacy = semesterMetaMap[id].legacyKey;
+                    if (legacy) m[legacy] = id;
+                });
+                return m;
+            }, [semesterMetaMap]);
+
+            // 目前學期中繼資料
+            const activeMeta = semesterMetaMap[semester]
+                || semesterMetaMap[semesterOrder[0]]
+                || FALLBACK_SEMESTER_META[FALLBACK_TERM_ID];
+
+            // manifest 載入後：若目前學期不在清單內 → 切換至該校預設學期
+            useEffect(() => {
+                if (!semesterOrder.length) return;
+                if (semesterMetaMap[semester]) return;
+                const target = (activeSchool.defaultTerm && semesterMetaMap[activeSchool.defaultTerm])
+                    ? activeSchool.defaultTerm
+                    : semesterOrder[0];
+                setSemester(target);
+            }, [semesterOrder, semesterMetaMap, semester, activeSchool]);
+
+            // 課程資料庫：依 activeMeta.file 動態載入並快取（切換學期時按需載入）
+            useEffect(() => {
+                if (!activeMeta || !activeMeta.file) { setActiveDb([]); return; }
+                const cached = dbCache.current[activeMeta.key];
+                if (cached) { setActiveDb(cached); return; }
+                let cancelled = false;
+                setIsLoadingDb(true);
+                fetch(activeMeta.file)
+                    .then((res) => {
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        return res.json();
+                    })
+                    .then((data) => {
+                        if (cancelled) return;
+                        const list = Array.isArray(data)
+                            ? data
+                            : (Array.isArray(data && data.courses) ? data.courses : []);
+                        const normalized = list.map(c => ({ ...c, uid: c.id, isCustom: false }));
+                        dbCache.current[activeMeta.key] = normalized;
+                        setActiveDb(normalized);
+                    })
+                    .catch((e) => {
+                        if (cancelled) return;
+                        console.warn('載入課程資料失敗：' + activeMeta.file, e);
+                        setActiveDb([]);
+                    })
+                    .then(() => { if (!cancelled) setIsLoadingDb(false); });
+                return () => { cancelled = true; };
+            }, [activeMeta]);
+
+            const DB = useMemo(() => activeDb, [activeDb]);
 
             // 母系集合：有大學部母系的學系（含非學士班課程之原始學系）
             const undergradSet = useMemo(() => buildUndergradSet(DB), [DB]);
@@ -1020,15 +1165,21 @@
                 [DB, undergradSet]
             );
 
-            // 學校比對（命中 SCHOOL_CATALOG 者才有課表內容）
-            const matchedSchool = useMemo(() => matchSchool(userProfile.school), [userProfile.school]);
+            // 學校比對（命中 manifest 學校清單者才有課表內容）
+            const matchedSchool = useMemo(
+                () => matchSchool(userProfile.school, schoolPool),
+                [userProfile.school, schoolPool]
+            );
 
             // 缺校／缺系提示資訊：{ reason: 'school' | 'dept', school, dept }
+            //   未匯入 JSON（school 為空字串）→ 不觸發缺校提示卡
             const missingCatalogInfo = useMemo(() => {
+                const schoolName = (userProfile.school || '').trim();
+                if (!schoolName) return null;
                 if (!matchedSchool) {
                     return {
                         reason: 'school',
-                        school: userProfile.school || '國立金門大學',
+                        school: schoolName,
                         dept: userProfile.studentDepartment || ''
                     };
                 }
@@ -1038,6 +1189,25 @@
                 }
                 return null;
             }, [matchedSchool, userProfile.school, userProfile.studentDepartment, departments, DB]);
+
+            // 節次時間：依目前學校的 scheduleConfig 動態產生（取代寫死的靜態 SLOTS）
+            const scheduleConfig = (activeSchool && activeSchool.scheduleConfig) || DEFAULT_SCHEDULE_CONFIG;
+            const slots = useMemo(() => buildSlotsFromConfig(scheduleConfig), [scheduleConfig]);
+            // 未展開時的預設顯示節數（scheduleConfig.defaultPeriods）
+            const compactSlotCount = Number(scheduleConfig.defaultPeriods) || 9;
+            // 午休區間（上午最後一節結束 → 下午第一節開始）
+            const lunchRange = useMemo(() => {
+                const all = buildSlotsFromConfig(scheduleConfig);
+                const ap = Number(scheduleConfig.afternoonPeriod) || 5;
+                const morning = all.filter(s => s.id < ap);
+                const afternoon = all.filter(s => s.id >= ap);
+                const lastMorning = morning[morning.length - 1];
+                const firstAfternoon = afternoon[0];
+                if (!lastMorning || !firstAfternoon) return '';
+                const start = String(lastMorning.time).split(' - ')[1] || '';
+                const end = String(firstAfternoon.time).split(' - ')[0] || '';
+                return (start && end) ? `${start} - ${end}` : '';
+            }, [scheduleConfig]);
 
             // 缺校／缺系提示文案
             const catalogPromptText = missingCatalogInfo
@@ -1051,7 +1221,14 @@
             }, [userProfile.school, userProfile.studentDepartment]);
 
             // 讀取 LocalStorage 初始化（每個學期各自獨立的存檔，key 互不重疊）
+            //   學期 key 改用 manifest 的 term.id；舊版 sem1 / sem2 / sem_114_2 會自動對應
+            const hydrateSigRef = useRef('');
             useEffect(() => {
+                if (!semesterOrder.length) return;            // manifest 尚未就緒 → 待其載入後再跑
+                const sig = semesterOrder.join('|');
+                if (hydrateSigRef.current === sig) return;    // 同一組學期不重複還原（避免覆蓋使用者變更）
+                hydrateSigRef.current = sig;
+
                 const readRecord = (key) => {
                     try {
                         const raw = localStorage.getItem(key);
@@ -1063,16 +1240,18 @@
                 };
 
                 try {
-                    // 上次停留的學期（僅接受目前支援的學期 key）
+                    // 上次停留的學期（支援 manifest 的 term.id 與舊版 legacy key）
                     const prefRaw = localStorage.getItem(SEMESTER_PREF_KEY);
-                    const preferred = SEMESTER_ORDER.includes(prefRaw) ? prefRaw : 'sem1';
+                    const preferred = semesterMetaMap[prefRaw]
+                        ? prefRaw
+                        : (legacyTermIdMap[prefRaw] || semesterOrder[0]);
                     // 每個學期的存檔紀錄（各學期 storageKey 互不重疊）
                     const recs = {};
-                    SEMESTER_ORDER.forEach(k => { recs[k] = readRecord(SEMESTER_META[k].storageKey); });
-                    const rec1 = recs.sem1;
-                    const activeRec = recs[preferred] || rec1;
-                    const sharedRec = activeRec || rec1;
-                    const preferredMeta = SEMESTER_META[preferred] || SEMESTER_META.sem1;
+                    semesterOrder.forEach(k => { recs[k] = readRecord(semesterMetaMap[k].storageKey); });
+                    const firstRec = recs[semesterOrder[0]];
+                    const activeRec = recs[preferred] || firstRec;
+                    const sharedRec = activeRec || firstRec;
+                    const preferredMeta = semesterMetaMap[preferred] || semesterMetaMap[semesterOrder[0]];
 
                     // 共用設定（歷年成績 / 學分門檻 / 學系）以目前學期存檔為準
                     if (sharedRec) {
@@ -1081,7 +1260,7 @@
                         if (sharedRec.userProfile && Array.isArray(sharedRec.userProfile.completedCourses)) {
                             setUserProfile({
                                 studentDepartment: sharedRec.userProfile.studentDepartment || '資訊工程學系',
-                                school: sharedRec.userProfile.school || '國立金門大學',
+                                school: (sharedRec.userProfile.school || '').trim(),
                                 officialEarned: (sharedRec.userProfile.officialEarned && typeof sharedRec.userProfile.officialEarned === 'object')
                                     ? sharedRec.userProfile.officialEarned : null,
                                 pendingRequiredCourses: Array.isArray(sharedRec.userProfile.pendingRequiredCourses)
@@ -1098,29 +1277,27 @@
                     // 各學期課表快照（供「對稱式雙向疊加」使用）
                     setSemDataMap(prev => {
                         const next = { ...prev };
-                        SEMESTER_ORDER.forEach(k => {
+                        semesterOrder.forEach(k => {
                             const r = recs[k];
-                            if (r) {
-                                next[k] = {
-                                    grid: r.grid || {},
-                                    courses: r.courses || {},
-                                    backupList: Array.isArray(r.backupList) ? r.backupList : []
-                                };
-                            }
+                            next[k] = {
+                                grid: (r && r.grid) || {},
+                                courses: (r && r.courses) || {},
+                                backupList: (r && Array.isArray(r.backupList)) ? r.backupList : []
+                            };
                         });
                         return next;
                     });
 
-                    if (preferred !== 'sem1') {
+                    if (preferred !== semesterOrder[0]) {
                         const r = recs[preferred];
                         setSemester(preferred);
                         setGrid((r && r.grid) || {});
                         setCourses((r && r.courses) || {});
                         setBackupList(Array.isArray(r && r.backupList) ? r.backupList : []);
-                    } else if (rec1) {
-                        setGrid(rec1.grid || {});
-                        setCourses(rec1.courses || {});
-                        setBackupList(Array.isArray(rec1.backupList) ? rec1.backupList : []);
+                    } else if (firstRec) {
+                        setGrid(firstRec.grid || {});
+                        setCourses(firstRec.courses || {});
+                        setBackupList(Array.isArray(firstRec.backupList) ? firstRec.backupList : []);
                     } else {
                         // 舊版遷移
                         const legacy = readRecord(LEGACY_STORAGE_KEY);
@@ -1133,20 +1310,25 @@
                     }
 
                     // Phase 11：對稱式雙向疊加開關（相容舊版單一 boolean 存檔）
-                    let includeMap = { sem1: false, sem2: true, sem_114_2: false };
+                    const defaultInclude = {};
+                    semesterOrder.forEach(k => {
+                        defaultInclude[k] = (semesterMetaMap[k].legacyKey === 'sem2');
+                    });
+                    const includeMap = { ...defaultInclude };
                     const rawInclude = localStorage.getItem(INCLUDE_OTHER_KEY);
                     if (rawInclude) {
                         try {
                             const parsed = JSON.parse(rawInclude);
-                            includeMap = {
-                                sem1: parsed.sem1 !== false,
-                                sem2: parsed.sem2 !== false,
-                                sem_114_2: parsed.sem_114_2 !== false
-                            };
+                            semesterOrder.forEach(k => {
+                                const legacy = semesterMetaMap[k].legacyKey;
+                                if (typeof parsed[k] === 'boolean') includeMap[k] = parsed[k];
+                                else if (legacy && typeof parsed[legacy] === 'boolean') includeMap[k] = parsed[legacy];
+                            });
                         } catch (e) { /* 解析失敗時用預設 */ }
                     } else {
                         const legacy = localStorage.getItem(INCLUDE_SEM1_KEY);
-                        if (legacy !== null) includeMap.sem2 = legacy !== '0';
+                        const target = legacyTermIdMap['sem2'];
+                        if (legacy !== null && target) includeMap[target] = legacy !== '0';
                     }
                     setIncludeOtherMap(includeMap);
                 } catch (e) {
@@ -1154,7 +1336,7 @@
                 } finally {
                     setHydrated(true);
                 }
-            }, []);
+            }, [semesterOrder, semesterMetaMap, legacyTermIdMap]);
 
             // 自動存檔至 LocalStorage（依目前學期寫入各自獨立的 key）
             useEffect(() => {
@@ -1204,10 +1386,18 @@
             }, [selectedCourses]);
 
             // Phase 11：另一學期的課表快照（對稱：上學期看下學期、下學期看上學期）
-            // Phase 12：改由 SEMESTER_META.overlayPartner 定義配對學期（支援多學期）
-            const otherSemesterKey = activeMeta.overlayPartner || 'sem1';
-            const otherMeta = SEMESTER_META[otherSemesterKey] || SEMESTER_META.sem1;
-            const otherData = semDataMap[otherSemesterKey] || { grid: {}, courses: {}, backupList: [] };
+            // Phase 13：改由 manifest 的 overlayPartner 定義配對學期（支援多學期）
+            //   overlayPartner 為空值 → 安全停用疊加
+            const otherSemesterKey = (activeMeta && activeMeta.overlayPartner)
+                ? (semesterMetaMap[activeMeta.overlayPartner]
+                    ? activeMeta.overlayPartner
+                    : (legacyTermIdMap[activeMeta.overlayPartner] || ''))
+                : '';
+            const otherMeta = otherSemesterKey ? (semesterMetaMap[otherSemesterKey] || null) : null;
+            // 疊加對象的顯示名稱（無配對學期 → 空字串，安全略過疊加）
+            const otherLabel = otherMeta ? (otherMeta.short || '') : '';
+            const otherData = (otherSemesterKey && semDataMap[otherSemesterKey])
+                || { grid: {}, courses: {}, backupList: [] };
 
             const otherSelectedCourses = useMemo(() => {
                 const src = otherData || {};
@@ -1266,7 +1456,7 @@
 
             const expanded = showExtended || mustExpand;
             const visibleDays = expanded ? DAYS : DAYS.slice(0, COMPACT_DAY_COUNT);
-            const visibleSlots = expanded ? SLOTS : SLOTS.slice(0, COMPACT_SLOT_COUNT);
+            const visibleSlots = expanded ? slots : slots.slice(0, compactSlotCount);
 
             // 統計數字
             const stats = useMemo(() => {
@@ -1852,7 +2042,7 @@
 
             // 切換學期：先將目前課表寫回自己的存檔，再載入目標學期的存檔
             const switchSemester = useCallback((target) => {
-                const targetMeta = SEMESTER_META[target];
+                const targetMeta = semesterMetaMap[target];
                 if (!targetMeta || target === semester) return;
 
                 try {
@@ -1883,13 +2073,14 @@
                 setBackupList(Array.isArray(next && next.backupList) ? next.backupList : []);
                 setTitle((next && next.title) || targetMeta.defaultTitle);
                 triggerToast(`已切換至${targetMeta.short}課表（${targetMeta.dbLabel}）`, 'info');
-            }, [semester, activeMeta.storageKey, title, grid, courses, backupList, creditConfig,
+            }, [semester, semesterMetaMap, activeMeta.storageKey, title, grid, courses, backupList, creditConfig,
                 department, showExtended, userProfile, triggerToast]);
 
             // 🧹 清空「另一學期」的舊課表存檔（防重複採計提示的清除鈕）
             const clearOtherSemester = useCallback(() => {
-                const otherKey = activeMeta.overlayPartner || 'sem1';
-                const meta = SEMESTER_META[otherKey];
+                const otherKey = otherSemesterKey;
+                const meta = otherMeta;
+                if (!otherKey || !meta) return;      // 無配對學期 → 安全略過
                 try {
                     localStorage.removeItem(meta.storageKey);
                 } catch (e) {
@@ -1898,7 +2089,7 @@
                 const empty = { grid: {}, courses: {}, backupList: [] };
                 setSemDataMap(m => ({ ...m, [otherKey]: empty }));
                 triggerToast(`已清空${meta.short}課表的舊存檔`, 'info');
-            }, [activeMeta.overlayPartner, triggerToast]);
+            }, [otherSemesterKey, otherMeta, triggerToast]);
 
             const toastConflict = useCallback((course, conflicts) => {
                 const names = [...new Set(conflicts.map(c => c.conflictWith.name))].join('、');
@@ -2667,7 +2858,7 @@
                         if (parsed.userProfile && Array.isArray(parsed.userProfile.completedCourses)) {
                             setUserProfile({
                                 studentDepartment: parsed.userProfile.studentDepartment || '資訊工程學系',
-                                school: parsed.userProfile.school || '國立金門大學',
+                                school: (parsed.userProfile.school || '').trim(),
                                 officialEarned: (parsed.userProfile.officialEarned && typeof parsed.userProfile.officialEarned === 'object')
                                     ? parsed.userProfile.officialEarned : null,
                                 pendingRequiredCourses: Array.isArray(parsed.userProfile.pendingRequiredCourses)
@@ -2692,7 +2883,7 @@
 
             /* ---------- 4.12 衍生顯示 ---------- */
 
-            const currentSlotObj = activeSlot ? SLOTS.find(s => s.id === activeSlot.startSlot) : null;
+            const currentSlotObj = activeSlot ? slots.find(s => s.id === activeSlot.startSlot) : null;
             const gen = creditStats.gen;
             const elective = creditStats.elective;
             const totalStats = creditStats.totalStats;
@@ -2752,8 +2943,10 @@
                                     </div>
                                     <p className="text-xs text-slate-500 mt-0.5">
                                         資料驅動排課決策系統 ｜ 已載入 <b>{DB.length}</b> 筆課程
-                                        <span className="ml-1 font-mono text-[10px] text-slate-400">window.{activeMeta.dbVar}</span>
-                                        {DB.length === 0 && <span className="text-rose-600 font-bold"> （{activeMeta.dbVar} 未載入）</span>}
+                                        <span className="ml-1 font-mono text-[10px] text-slate-400">{activeMeta.file || '（無課程庫檔案）'}</span>
+                                        {isLoadingDb && <span className="text-amber-600 font-bold"> （載入中…）</span>}
+                                        {!manifestLoaded && <span className="text-amber-600 text-[10px]">（manifest 載入中…）</span>}
+                                        {!isLoadingDb && DB.length === 0 && <span className="text-rose-600 font-bold"> （課程庫未載入）</span>}
                                     </p>
                                 </div>
                             </div>
@@ -2822,8 +3015,8 @@
                                 <span className="text-[10px] font-normal text-slate-400">Semester Switcher</span>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
-                                {SEMESTER_ORDER.map(k => {
-                                    const meta = SEMESTER_META[k];
+                                {semesterOrder.map(k => {
+                                    const meta = semesterMetaMap[k];
                                     const active = semester === k;
                                     const accentActive = {
                                         amber: 'bg-amber-500 text-white border-amber-500 shadow-amber-500/20',
@@ -2835,7 +3028,7 @@
                                             key={k}
                                             onClick={() => switchSemester(k)}
                                             data-testid={`semester-${k}`}
-                                            title={`${meta.label}｜資料庫：window.${meta.dbVar}｜獨立存檔 key：${meta.storageKey}`}
+                                            title={`${meta.label}｜課程庫：${meta.file || '（無）'}｜獨立存檔 key：${meta.storageKey}`}
                                             className={`px-3.5 py-2 rounded-full text-[11px] font-bold border transition shadow-sm flex items-center gap-1.5 ${
                                                 active
                                                     ? accentActive
@@ -2893,15 +3086,18 @@
                                         <input
                                             type="checkbox"
                                             checked={includeOtherCredits}
+                                            disabled={!otherMeta}
                                             onChange={(e) => setIncludeOtherCredits(e.target.checked)}
                                             className="mt-0.5 w-3.5 h-3.5 accent-sky-600 shrink-0"
                                         />
                                         <span className="min-w-0">
                                             <span className={`block text-[10px] font-bold leading-snug ${includeOtherCredits ? 'text-sky-800' : 'text-slate-600'}`}>
-                                                ☑️ 預排模式：疊加「{otherMeta.short}課表」已選學分
+                                                {otherMeta
+                                                    ? `☑️ 預排模式：疊加「${otherLabel}課表」已選學分`
+                                                    : '此學期未設定配對學期（不啟用疊加）'}
                                             </span>
                                             <span className="block text-[9px] text-slate-500 mt-0.5">
-                                                {otherMeta.short}快照：{otherRolloverCourses.length} 門 / {otherCredits} 學分
+                                                {otherMeta ? `${otherLabel}快照：${otherRolloverCourses.length} 門 / ${otherCredits} 學分` : ''}
                                                 {includeOtherCredits ? '（已併入下方學分檢核）' : '（目前不計入）'}
                                             </span>
                                             {otherExcludedCourses.length > 0 && (
@@ -2915,7 +3111,7 @@
                                                         onClick={(e) => { e.preventDefault(); e.stopPropagation(); clearOtherSemester(); }}
                                                         className="underline font-semibold hover:text-amber-900"
                                                     >
-                                                        🧹 清空{otherMeta.short}舊課表
+                                                        🧹 清空{otherLabel}舊課表
                                                     </button>
                                                 </span>
                                             )}
@@ -2952,7 +3148,7 @@
                                             {includeOtherCredits ? (
                                                 <>
                                                     歷史已修 <b className="text-slate-700">{totalStats.earnedTotal}</b>
-                                                    ＋ {otherMeta.short}預估 <b className="text-sky-700">{otherCredits}</b>
+                                                    ＋ {otherLabel}預估 <b className="text-sky-700">{otherCredits}</b>
                                                     ＋ 本表已選 <b className="text-emerald-700">{stats.totalCredits}</b> 學分
                                                 </>
                                             ) : (
@@ -3286,7 +3482,7 @@
                                                     {slot.id === 5 && (
                                                         <tr className="bg-amber-500/10 border-y border-amber-200">
                                                             <td colSpan={visibleDays.length + 1} className="py-1.5 px-3 text-center text-[10px] font-semibold text-amber-900">
-                                                                <i className="fa-solid fa-utensils text-amber-600 mr-1"></i>【 午休時間 12:00 - 13:30 】 休息與用餐
+                                                                <i className="fa-solid fa-utensils text-amber-600 mr-1"></i>【 午休時間 {lunchRange || '—'} 】 休息與用餐
                                                             </td>
                                                         </tr>
                                                     )}
@@ -3484,7 +3680,7 @@
                             )}
 
                             {/* 學系下拉選單 */}
-                            <Panel title="選擇學系" subtitle={`${matchedSchool ? matchedSchool.name : (userProfile.school || '未設定學校')} · 自動取自 courses_db.js 的 department 欄位`} icon="fa-solid fa-school">
+                            <Panel title="選擇學系" subtitle={`${(userProfile.school || '').trim() ? (matchedSchool ? matchedSchool.name : userProfile.school) : '依課程庫自動載入'} · 自動取自課程庫的 department 欄位`} icon="fa-solid fa-school">
                                 <select
                                     value={department}
                                     onChange={(e) => setDepartment(e.target.value)}
@@ -4368,7 +4564,7 @@
                                             onChange={(e) => setFormData({ ...formData, startSlot: num(e.target.value, 1) })}
                                             className="w-full text-sm px-3 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                                         >
-                                            {SLOTS.map(s => <option key={s.id} value={s.id}>第 {s.id} 節 ({s.time})</option>)}
+                                            {slots.map(s => <option key={s.id} value={s.id}>第 {s.id} 節 ({s.time})</option>)}
                                         </select>
                                         <p className="text-[11px] text-blue-700/80 bg-blue-100/50 p-2 rounded-lg flex items-center gap-1.5 mt-2">
                                             <i className="fa-solid fa-circle-info shrink-0"></i>
