@@ -10,6 +10,7 @@
      python courses_data/convert_xlsx.py --report out.txt
      python courses_data/convert_xlsx.py --xlsx "D:\\path\\新增 文字文件.xlsx"
      python courses_data/convert_xlsx.py --xlsx 114下課程查詢結果.xlsx --out courses_data/courses_db_114_2.js --var-name COURSE_DB_114_2
+     python courses_data/convert_xlsx.py --out courses_data/NQU_115_1.json   # 輸出純 JSON 陣列
 
  設計原則：
    1. **可重複執行 (idempotent)**：每次執行都從 Excel 重新產生 courses_db.js，
@@ -19,7 +20,9 @@
    3. **零錯誤輸出**：任何一筆課程的 `schedules` 解析為空都視為 FATAL 錯誤並中止。
    4. **完整驗證報告**：轉換後逐項檢查 (id 唯一 / enum 合法 / 節次合法 / 無遺漏)。
 
- 輸出格式：window.COURSE_DB = [ ... ]   (供 code_artifact.html 以 <script> 載入)
+  輸出格式（依 --out 的副檔名自動判斷）：
+      .json → 純 JSON 陣列（UTF-8 無 BOM、ensure_ascii=False）　供前端 fetch() 直接載入
+      .js   → window.COURSE_DB = [ ... ]　 (供 code_artifact.html 以 <script> 載入)
  欄位規格詳見 courses_data/README.md §3 / §7。
 ===============================================================================
 """
@@ -604,6 +607,23 @@ def validate(courses):
 # 輸出
 # ----------------------------------------------------------------------------
 
+# 輸出格式依「輸出檔副檔名」自動判斷：
+#   .json → 純 JSON 陣列（UTF-8 無 BOM、ensure_ascii=False），供前端 fetch() 直接載入
+#   .js   → 維持 `window.<VAR> = [ ... ];` 格式（既有 <script> 載入方式完全相容）
+
+
+def write_json(courses, out_path, var_name="COURSE_DB", source_label=None, source_desc=None):
+    """輸出純 JSON 陣列（UTF-8 無 BOM、ensure_ascii=False）。
+
+    JSON 語法不支援註解，故來源檔名／全域變數名等資訊不寫入檔內；
+    課程資料本身與 window.<VAR> = [...] 版本完全一致。
+    """
+    payload = json.dumps(courses, ensure_ascii=False, indent=2)
+    with io.open(out_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(payload)
+        f.write("\n")
+
+
 def write_js(courses, out_path, var_name="COURSE_DB", source_label=None, source_desc=None):
     source_label = source_label or "新增 文字文件.xlsx"
     source_desc = source_desc or "工作表「課程明細」"
@@ -628,6 +648,20 @@ def write_js(courses, out_path, var_name="COURSE_DB", source_label=None, source_
     lines.append("")
     with io.open(out_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines))
+
+
+def write_output(courses, out_path, var_name="COURSE_DB", source_label=None, source_desc=None):
+    """依輸出檔副檔名自動分流寫出課程庫：
+
+    - `.json` → 純 JSON 陣列（供前端 fetch("./courses_data/{校碼}_{學年}_{學期}.json") 載入）
+    - 其他（`.js`）→ `window.<VAR> = [ ... ];`（維持既有 <script> 載入行為）
+    """
+    ext = os.path.splitext(out_path)[1].lower()
+    if ext == ".json":
+        return write_json(courses, out_path, var_name=var_name,
+                          source_label=source_label, source_desc=source_desc)
+    return write_js(courses, out_path, var_name=var_name,
+                    source_label=source_label, source_desc=source_desc)
 
 
 # ----------------------------------------------------------------------------
@@ -711,7 +745,8 @@ def build_report(courses, stats, merge_report, problems, errors,
 def main():
     ap = argparse.ArgumentParser(description="Excel → courses_db.js 轉換器")
     ap.add_argument("--xlsx", default=DEFAULT_XLSX, help="來源 Excel 路徑")
-    ap.add_argument("--out", default=DEFAULT_OUT, help="輸出 courses_db.js 路徑")
+    ap.add_argument("--out", default=DEFAULT_OUT,
+                    help="輸出路徑（.json → 純 JSON 陣列；.js → window.<VAR> = [...]）")
     ap.add_argument("--var-name", default="COURSE_DB",
                     help="輸出的全域變數名稱（預設 COURSE_DB；114 下請用 COURSE_DB_114_2）")
     ap.add_argument("--dry-run", action="store_true", help="只驗證不寫檔")
@@ -748,7 +783,7 @@ def main():
         print("(dry-run) 未寫入檔案")
         return
 
-    write_js(courses, args.out, args.var_name, os.path.basename(args.xlsx))
+    write_output(courses, args.out, args.var_name, os.path.basename(args.xlsx))
     print(f"✅ 已寫入 {args.out}  ({os.path.getsize(args.out) / 1024:.1f} KB)")
     if args.report:
         print(f"✅ 報告已寫入 {args.report}")

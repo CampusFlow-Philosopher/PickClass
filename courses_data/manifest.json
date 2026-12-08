@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "schools": [
+    {
+      "id": "NQU",
+      "name": "國立金門大學",
+      "aliases": [
+        "金門大學",
+        "金大",
+        "NQU",
+        "National Quemoy University"
+      ],
+      "defaultTerm": "NQU_115_2",
+      "scheduleConfig": {
+        "morningStart": "08:10",
+        "afternoonPeriod": 5,
+        "afternoonStart": "13:10",
+        "classMinutes": 50,
+        "breakMinutes": 10,
+        "defaultPeriods": 9,
+        "maxPeriod": 13,
+        "customTimes": {
+          "5": "13:30 - 14:20",
+          "6": "14:30 - 15:20",
+          "7": "15:30 - 16:20",
+          "8": "16:30 - 17:20",
+          "9": "17:30 - 18:20",
+          "10": "18:30 - 19:20",
+          "11": "19:30 - 20:20",
+          "12": "20:30 - 21:20",
+          "13": "21:30 - 22:20"
+        }
+      },
+      "terms": [
+        {
+          "id": "NQU_115_1",
+          "legacyKey": "sem1",
+          "label": "115 上",
+          "shortLabel": "115-1",
+          "defaultTitle": "115 學年度 第一學期 課程預估表",
+          "file": "./courses_data/NQU_115_1.json",
+          "storageKey": "semester_course_planner_v3",
+          "overlayPartner": "NQU_115_2",
+          "hasTempCodes": false
+        },
+        {
+          "id": "NQU_115_2",
+          "legacyKey": "sem2",
+          "label": "115 下",
+          "shortLabel": "115-2",
+          "defaultTitle": "115 學年度 第二學期 預排課表",
+          "file": "./courses_data/NQU_115_2.json",
+          "storageKey": "semester_course_planner_v3_sem_115_2",
+          "overlayPartner": "NQU_115_1",
+          "hasTempCodes": true
+        },
+        {
+          "id": "NQU_114_2",
+          "legacyKey": "sem_114_2",
+          "label": "114 下",
+          "shortLabel": "114-2",
+          "defaultTitle": "114 學年度 第二學期 預排課表",
+          "file": "./courses_data/NQU_114_2.json",
+          "storageKey": "semester_course_planner_v3_sem2",
+          "overlayPartner": "NQU_115_1",
+          "hasTempCodes": false
+        }
+      ]
+    }
+  ]
+}

@@ -13,6 +13,7 @@
          --txt "115下課程查詢結果.txt" \
          --out "courses_data/courses_db_115_2.js" \
          --var-name COURSE_DB_115_2
+     python courses_data/convert_txt.py --out courses_data/NQU_115_2.json    # 輸出純 JSON 陣列
 
  來源檔格式（校方課務系統「課程資料查詢」純文字輸出，Tab 分隔）：
      ※ 前段為「查詢條件說明」（學年學期 / 學制 / 科系 ...），需整段略過
@@ -38,7 +39,9 @@
     3. 零錯誤輸出：任何一筆課程 schedules 解析為空 → FATAL 並中止，不寫入檔案
     4. 完整驗證報告：轉換後逐項驗證（id 唯一 / enum 合法 / 節次合法 / 無遺漏）
 
- 輸出格式：window.COURSE_DB_115_2 = [ ... ]   (供 code_artifact.html 以 <script> 載入)
+  輸出格式（依 --out 的副檔名自動判斷）：
+      .json → 純 JSON 陣列（UTF-8 無 BOM、ensure_ascii=False）　供前端 fetch() 直接載入
+      .js   → window.COURSE_DB_115_2 = [ ... ]　 (供 code_artifact.html 以 <script> 載入)
  欄位規格詳見 courses_data/README.md §3 / §7。
 ================================================================================
 """
@@ -304,7 +307,8 @@ def parse_txt(path, undergrad_only=False):
 def main():
     ap = argparse.ArgumentParser(description="課程查詢結果 (.txt/TSV) → courses_db_115_2.js 轉換器")
     ap.add_argument("--txt", default=DEFAULT_TXT, help="來源 .txt 路徑")
-    ap.add_argument("--out", default=DEFAULT_OUT, help="輸出 courses_db_115_2.js 路徑")
+    ap.add_argument("--out", default=DEFAULT_OUT,
+                    help="輸出路徑（.json → 純 JSON 陣列；.js → window.<VAR> = [...]）")
     ap.add_argument("--var-name", default=DEFAULT_VAR_NAME,
                     help="輸出的全域變數名稱（預設 COURSE_DB_115_2）")
     ap.add_argument("--tmp-prefix", default=DEFAULT_TMP_PREFIX,
@@ -375,9 +379,9 @@ def main():
         print("(dry-run) 未寫入檔案")
         return
 
-    cx.write_js(courses, args.out, args.var_name,
-                source_label=os.path.basename(args.txt),
-                source_desc="「課程資料查詢」純文字結果 (Tab 分隔)")
+    cx.write_output(courses, args.out, args.var_name,
+                    source_label=os.path.basename(args.txt),
+                    source_desc="「課程資料查詢」純文字結果 (Tab 分隔)")
     print(f"✅ 已寫入 {args.out}  ({os.path.getsize(args.out) / 1024:.1f} KB)")
     if args.report:
         print(f"✅ 報告已寫入 {args.report}")
