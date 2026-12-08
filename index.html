@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>下學期選課預估與排課表</title>
+    <title>PickClass｜大學預排課表與畢業學分追蹤</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Font Awesome Icons -->
@@ -3861,7 +3861,7 @@
 
                     {/* ================= 頁頭控制列 ================= */}
                     <header className="mb-4 bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 no-print">
-                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
 
                             <div className="flex items-center gap-3 min-w-0">
                                 <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-500/20 text-lg font-bold shrink-0">
@@ -3873,23 +3873,25 @@
                                             type="text"
                                             value={title}
                                             onChange={(e) => setTitle(e.target.value)}
-                                            className="font-bold text-lg sm:text-2xl text-slate-800 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-blue-500 focus:outline-none transition py-0.5 rounded w-full sm:w-auto"
+                                            className="font-bold text-lg sm:text-2xl text-slate-800 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-blue-500 focus:outline-none transition py-0.5 rounded w-full sm:w-auto whitespace-nowrap"
                                             placeholder="輸入課表標題..."
                                         />
                                         <i className="fa-solid fa-pen text-slate-300 group-hover:text-slate-400 text-xs hidden sm:inline"></i>
                                     </div>
-                                    <p className="text-xs text-slate-500 mt-0.5">
-                                        資料驅動排課決策系統 ｜ 已載入 <b>{DB.length}</b> 筆課程
-                                        <span className="ml-1 font-mono text-[10px] text-slate-400">{(activeMeta && activeMeta.file) || '（無課程庫檔案）'}</span>
-                                        {isLoadingDb && <span className="text-amber-600 font-bold"> （載入中…）</span>}
-                                        {!manifestLoaded && <span className="text-amber-600 text-[10px]">（manifest 載入中…）</span>}
-                                        {!isLoadingDb && DB.length === 0 && <span className="text-rose-600 font-bold"> （課程庫未載入）</span>}
+                                    <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                        <span className="hidden sm:inline whitespace-nowrap">資料驅動排課決策系統 ｜</span>
+                                        <span className="whitespace-nowrap">已載入 <b>{DB.length}</b> 筆課程</span>
+                                        <span className="font-mono text-[10px] text-slate-400 whitespace-nowrap">{(activeMeta && activeMeta.file) || '（無課程庫檔案）'}</span>
+                                        {isLoadingDb && <span className="text-amber-600 font-bold whitespace-nowrap">（載入中…）</span>}
+                                        {!manifestLoaded && <span className="text-amber-600 text-[10px] whitespace-nowrap">（manifest 載入中…）</span>}
+                                        {!hasSchool && <span className="text-slate-400 whitespace-nowrap">尚未匯入個人成績單</span>}
+                                        {hasSchool && matchedSchool && !isLoadingDb && activeDb.length === 0 && <span className="text-rose-600 font-bold whitespace-nowrap">（課程庫未載入）</span>}
                                     </p>
                                 </div>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
-                                <div className="bg-blue-50 border border-blue-100 rounded-xl px-3.5 py-2 flex items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                                <div className="bg-blue-50 border border-blue-100 rounded-xl px-3.5 py-2 flex items-center gap-2.5 whitespace-nowrap">
                                     <i className="fa-solid fa-book-open-reader text-blue-600 text-base"></i>
                                     <div>
                                         <div className="text-slate-400 text-[10px] font-medium leading-none mb-1">正選預估統計</div>
@@ -3899,7 +3901,7 @@
                                     </div>
                                 </div>
 
-                                <div className="bg-amber-50 border border-amber-100 rounded-xl px-3.5 py-2 flex items-center gap-2.5">
+                                <div className="bg-amber-50 border border-amber-100 rounded-xl px-3.5 py-2 flex items-center gap-2.5 whitespace-nowrap">
                                     <i className="fa-solid fa-shield-halved text-amber-600 text-base"></i>
                                     <div>
                                         <div className="text-slate-400 text-[10px] font-medium leading-none mb-1">備選暫存區</div>
@@ -3909,74 +3911,75 @@
                                     </div>
                                 </div>
                             </div>
+                        </div>
 
-                            <div className="flex items-center gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100">
-                                <button
-                                    onClick={() => setShowGradDrawer(true)}
-                                    className="px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition flex items-center gap-1.5"
-                                    title="畢業門檻與學分缺口檢核（側頁）"
-                                >
-                                    <span className="text-sm leading-none">🎓</span> 畢業門檻
-                                    <span className="ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-bold tabular-nums">
-                                        {totalStats.target === 0 ? '未設定' : `${totalStats.total}/${totalStats.target}`}
-                                    </span>
-                                </button>
+                        {/* ---- 下層：工具按鈕列（flex-wrap + whitespace-nowrap，避免直排裁切） ---- */}
+                        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                            <button
+                                onClick={() => setShowGradDrawer(true)}
+                                className="px-3 py-1.5 text-xs sm:text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-sm shadow-blue-500/20 transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                title="畢業門檻與學分缺口檢核（側頁）"
+                            >
+                                <span className="text-sm leading-none">🎓</span> 畢業門檻
+                                <span className="ml-1 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-bold tabular-nums">
+                                    {totalStats.target === 0 ? '未設定' : `${totalStats.total}/${totalStats.target}`}
+                                </span>
+                            </button>
 
-                                <button
-                                    onClick={() => setIsCreditOpen(true)}
-                                    className="px-3 py-2 text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-medium transition border border-slate-200 flex items-center gap-1.5"
-                                    title="設定畢業學分門檻與已修學分"
-                                >
-                                    <i className="fa-solid fa-sliders"></i> 畢業學分設定
-                                </button>
+                            <button
+                                onClick={() => setIsCreditOpen(true)}
+                                className="px-3 py-1.5 text-xs sm:text-sm text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl font-medium transition border border-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                title="設定畢業學分門檻與已修學分"
+                            >
+                                <i className="fa-solid fa-sliders"></i> 學分設定
+                            </button>
 
-                                <button
-                                    onClick={() => setIsBackupOpen(true)}
-                                    className="px-3 py-2 text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-medium transition border border-slate-200 flex items-center gap-1.5"
-                                >
-                                    <i className="fa-solid fa-file-export"></i> 備份 / 匯入
-                                </button>
+                            <button
+                                onClick={() => setIsBackupOpen(true)}
+                                className="px-3 py-1.5 text-xs sm:text-sm text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl font-medium transition border border-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                            >
+                                <i className="fa-solid fa-file-export"></i> 備份 / 匯入
+                            </button>
 
-                                <button
-                                    onClick={() => window.print()}
-                                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium shadow-sm transition flex items-center gap-1.5"
-                                >
-                                    <i className="fa-solid fa-print"></i> 列印 / PDF
-                                </button>
+                            <button
+                                onClick={() => window.print()}
+                                className="px-3 py-1.5 text-xs sm:text-sm bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-medium shadow-sm transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                            >
+                                <i className="fa-solid fa-print"></i> 列印 / PDF
+                            </button>
 
-                                <button
-                                    onClick={() => { setShowMobileShot(true); setHideShotChrome(false); }}
-                                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-medium shadow-sm shadow-amber-500/20 transition flex items-center gap-1.5"
-                                    title="手機截圖模式：滿版純淨課表（固定週一~週五，節次自動縮短）"
-                                >
-                                    <span className="text-sm leading-none">📱</span> 手機截圖
-                                </button>
+                            <button
+                                onClick={() => { setShowMobileShot(true); setHideShotChrome(false); }}
+                                className="px-3 py-1.5 text-xs sm:text-sm bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-medium shadow-sm shadow-amber-500/20 transition flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                title="手機截圖模式：滿版純淨課表（固定週一~週五，節次自動縮短）"
+                            >
+                                <span className="text-sm leading-none">📱</span> 手機截圖
+                            </button>
 
-                                <button
-                                    onClick={() => setIsClearConfirmOpen(true)}
-                                    className="px-2.5 py-2 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-medium transition border border-rose-100 flex items-center gap-1"
-                                    title="重設課表"
-                                >
-                                    <i className="fa-solid fa-trash-can"></i>
-                                </button>
+                            <button
+                                onClick={() => { setOnboardStep(0); setShowOnboarding(true); }}
+                                className="px-3 py-1.5 text-xs sm:text-sm text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl font-medium transition border border-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                title="重新開啟使用教學（4 步驟引導）"
+                            >
+                                <i className="fa-solid fa-circle-question"></i> 使用教學
+                            </button>
 
-                                <button
-                                    onClick={() => { setOnboardStep(0); setShowOnboarding(true); }}
-                                    className="px-3 py-2 text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-medium transition border border-slate-200 flex items-center gap-1.5"
-                                    title="重新開啟使用教學（4 步驟引導）"
-                                >
-                                    <i className="fa-solid fa-circle-question"></i> 使用教學
-                                </button>
-                            </div>
-
+                            {/* 危險操作：永遠放最右側，桌面版以 ml-auto 與其他按鈕隔開 */}
+                            <button
+                                onClick={() => setIsClearConfirmOpen(true)}
+                                className="px-3 py-1.5 text-xs sm:text-sm text-rose-600 hover:bg-rose-50 rounded-xl font-medium transition border border-rose-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 sm:ml-auto"
+                                title="重設課表"
+                            >
+                                <i className="fa-solid fa-trash-can"></i>
+                            </button>
                         </div>
 
                         {/* ===== Phase 10：學期排課切換器 (Semester Switcher) ===== */}
                         {/* ⚠ 未匯入個人檔 JSON / 未命中學校 → 不顯示任何學期切換列與校名資訊 */}
                         {activeSchool && semesterOrder.length > 0 && (
                         <>
-                        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                            <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600">
+                        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 flex-wrap">
+                            <div className="flex items-center gap-2 text-[11px] font-bold text-slate-600 whitespace-nowrap">
                                 <i className="fa-solid fa-calendar-week text-slate-400"></i>
                                 📅 學期排課切換器
                                 <span className="text-[10px] font-normal text-slate-400">Semester Switcher</span>
@@ -3996,7 +3999,7 @@
                                             onClick={() => switchSemester(k)}
                                             data-testid={`semester-${k}`}
                                             title={`${meta.label}｜課程庫：${meta.file || '（無）'}｜獨立存檔 key：${meta.storageKey}`}
-                                            className={`px-3.5 py-2 rounded-full text-[11px] font-bold border transition shadow-sm flex items-center gap-1.5 ${
+                                            className={`px-3.5 py-2 rounded-full text-[11px] font-bold border transition shadow-sm flex items-center gap-1.5 whitespace-nowrap ${
                                                 active
                                                     ? accentActive
                                                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
@@ -4033,7 +4036,8 @@
                     <div className="workspace-grid grid grid-cols-12 gap-4">
 
                         {/* ------------------------- 左側欄 (3/12) ------------------------- */}
-                        <aside className="side-col col-span-12 xl:col-span-3 space-y-4 no-print">
+                        {/* 手機版未匯入時隱藏空的「共同/通識待補課程池」欄，避免佔據無意義空白 */}
+                        <aside className={`side-col col-span-12 xl:col-span-3 space-y-4 no-print ${hasSchool ? '' : 'hidden xl:block'}`}>
 
                             {/* 共同/其他 待補課程池 */}
                             <Panel
@@ -4128,28 +4132,28 @@
 
                             {/* 核心課表 Grid */}
                             <section className="bg-white rounded-2xl shadow-sm border border-slate-200/90 overflow-hidden">
-                                <header className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-200/80 no-print">
+                                <header className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-200/80 no-print">
                                     <div className="min-w-0">
-                                        <h3 className="text-[13px] font-bold text-slate-700 flex items-center gap-2">
+                                        <h3 className="text-[13px] font-bold text-slate-700 flex items-center gap-2 whitespace-nowrap">
                                             <i className="fa-solid fa-table-cells text-[11px] text-slate-400"></i>核心課表 Grid
                                         </h3>
                                         <p className="text-[10px] text-slate-400 mt-0.5">點擊空白格新增自訂課程（依學分自動延伸）｜ 可從課程池拖拉課程至此</p>
                                     </div>
-                                    <div className="flex items-center gap-2 shrink-0">
+                                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                                         <button
                                             onClick={() => setShowExtended(v => !v)}
                                             disabled={mustExpand}
                                             title={mustExpand
                                                 ? '課表已排入週末或夜間節次的課程，必須展開'
                                                 : '切換顯示週六/週日 與 第 11~13 節'}
-                                            className={`px-2.5 py-1.5 rounded-lg text-[10px] font-medium border transition flex items-center gap-1.5 ${expanded
+                                            className={`px-2.5 py-1.5 rounded-lg text-[10px] font-medium border transition flex items-center gap-1.5 whitespace-nowrap shrink-0 ${expanded
                                                 ? 'bg-blue-600 text-white border-blue-600'
                                                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'} ${mustExpand ? 'cursor-not-allowed opacity-80' : ''}`}
                                         >
                                             <i className="fa-regular fa-calendar"></i>
                                             {mustExpand ? '已展開 (含六日/夜間)' : (expanded ? '收合週末與夜間' : '展開週末與夜間 (六日 / 11-13節)')}
                                         </button>
-                                        <div className="text-[10px] text-slate-500 font-medium">
+                                        <div className="text-[10px] text-slate-500 font-medium whitespace-nowrap">
                                             {stats.primaryCount} 門 / {stats.primarySlots} 節 / {stats.totalCredits} 學分
                                         </div>
                                     </div>
@@ -4337,7 +4341,8 @@
                         </main>
 
                         {/* ------------------------- 右側欄 (3/12) ------------------------- */}
-                        <aside className="side-col col-span-12 xl:col-span-3 space-y-4 no-print">
+                        {/* 手機版未匯入時，整欄（含「等待匯入個人成績單 JSON」）提到最上方 */}
+                        <aside className={`side-col col-span-12 xl:col-span-3 space-y-4 no-print ${hasSchool ? '' : 'order-first xl:order-none'}`}>
 
                             {/* 尚未收錄（缺校／缺系）提示卡 */}
                             {missingCatalogInfo && !skipCatalogPrompt && (
@@ -4381,7 +4386,7 @@
 
                             {/* ⚠ 未匯入個人檔 JSON → 柔和圓角空態卡（不顯示系所下拉與空白年級清單） */}
                             {!hasSchool && (
-                                <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-5 text-center">
+                                <div className="order-first xl:order-none rounded-2xl border border-slate-200 bg-white shadow-sm p-5 text-center">
                                     <div className="w-11 h-11 rounded-2xl bg-blue-50 text-blue-500 border border-blue-100 flex items-center justify-center text-xl mx-auto mb-3">
                                         <i className="fa-solid fa-file-import"></i>
                                     </div>
