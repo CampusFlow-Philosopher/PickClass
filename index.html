@@ -302,6 +302,63 @@
             return slots;
         }
 
+        /* ---------- 手機截圖模式：節次自動縮短（純函式，供驗證） ---------- */
+
+        // 依已排課程自動決定手機截圖要畫到第幾節（僅統計週一 ~ 週五）
+        //   grid      = { "day-slot": { uid, dayId, startSlot, spanIndex, totalSpan } }
+        //   maxSlot   = 系統最大節次數（上限）
+        //   無課     → 預設 1 ~ 8 節
+        //   有課     → 取最晚的一節（至少 4 節），超過上限時以上限為準
+        function computeMobileShotEndSlot(grid, maxSlot) {
+            const max = Math.max(1, Number(maxSlot) || 13);
+            const g = (grid && typeof grid === 'object') ? grid : {};
+            let lastSlot = 0;
+            Object.keys(g).forEach((key) => {
+                const cell = g[key];
+                if (!cell || typeof cell !== 'object') return;
+                const dayId = Number(cell.dayId);
+                if (!Number.isFinite(dayId) || dayId < 1 || dayId > 5) return; // 只看週一 ~ 週五
+                const startSlot = Number(cell.startSlot);
+                if (!Number.isFinite(startSlot) || startSlot < 1) return;
+                const span = Number(cell.totalSpan) || 1;
+                const slotEnd = startSlot + span - 1;
+                // 實際佔用的節次（grid key 的 slot）一併納入，避免非連續節次被低估
+                const keySlot = Number(String(key).split('-')[1]);
+                const occupied = Number.isFinite(keySlot) ? Math.max(slotEnd, keySlot) : slotEnd;
+                if (occupied > lastSlot) lastSlot = occupied;
+            });
+            if (!lastSlot) return Math.min(8, max);
+            return Math.min(max, Math.max(4, lastSlot));
+        }
+
+        // 手機截圖版面配置：決定畫到第幾節、哪些節次被課程合併（rowSpan）、哪些是被併蓋的續節
+        function computeMobileShotPlan(grid, slots) {
+            const g = (grid && typeof grid === 'object') ? grid : {};
+            const slotList = Array.isArray(slots) ? slots : [];
+            const endSlot = computeMobileShotEndSlot(g, slotList.length || 13);
+            const rows = slotList.slice(0, endSlot);
+            const covered = {};   // key `${day}-${slot}` = true → 已被上方課程的 rowSpan 併蓋
+            const rowSpans = {}; // key `${day}-${slot}` → 該格要合併的節數
+            DAYS.slice(0, 5).forEach((day) => {
+                rows.forEach((slot) => {
+                    const key = `${day.id}-${slot.id}`;
+                    if (covered[key]) return;
+                    const cell = g[key];
+                    if (!cell || typeof cell !== 'object') return;
+                    // 往後連續屬於同一門課的節次 → 合併成一個 rowSpan 格
+                    let span = 1;
+                    for (let k = 1; slot.id + k <= endSlot; k++) {
+                        const c2 = g[`${day.id}-${slot.id + k}`];
+                        if (!c2 || c2.uid !== cell.uid) break;
+                        span += 1;
+                        covered[`${day.id}-${slot.id + k}`] = true;
+                    }
+                    rowSpans[key] = span;
+                });
+            });
+            return { endSlot, rows, covered, rowSpans };
+        }
+
         // 緊湊模式（預設）與完整模式（展開週末與夜間）
         const COMPACT_DAY_COUNT = 5;
 
@@ -435,45 +492,133 @@
         // 已看過引導的旗標（寫入 localStorage，之後不再自動彈出）
         const ONBOARDING_STORAGE_KEY = 'pickclass_onboarded_v1';
 
-        // 引導 4 步驟內容：下載成績單 → 下載畢業審核表 → 丟給 AI → 貼上 JSON
+        // 引導 4 步驟內容：準備成績單 → 複製給 AI → 貼上 JSON → 排課與截圖
+        //   card  : 每頁上方的大字圖卡（淺色系 SVG 示意圖）
+        //   desc  : 每頁最多 2 句短話（16px 以上）
         const ONBOARDING_STEPS = [
             {
-                icon: '👋',
-                title: '歡迎使用 PickClass',
-                desc: 'PickClass 是免費、純前端的排課工具：你的成績單只留在自己的瀏覽器裡，不會上傳到任何伺服器。',
-                points: [
-                    '先從學校校務系統下載「歷年成績單」（PDF 或截圖都可以）',
-                    '把檔案準備好，接下來三步驟都會用到它'
-                ]
-            },
-            {
-                icon: '🎓',
-                title: '順便下載畢業學分審核表',
-                desc: '再下載一份學校的「畢業學分審核表」，AI 才能比對校方訂定的畢業門檻與缺口。',
-                points: [
-                    '若學校沒有提供，可以略過 —— AI 會依成績單推算',
-                    '有了審核表，畢業學分檢核會更精準'
-                ]
+                icon: '📄',
+                title: '準備成績單',
+                desc: '先到學校校務系統下載「歷年成績單」，若有「畢業學分審核表」也一併下載。',
+                card: 'docs',
+                action: null
             },
             {
                 icon: '🤖',
-                title: '複製 Prompt，丟給 AI 轉換',
-                desc: '複製專屬 Prompt，連同「歷年成績單」與「畢業學分審核表」一起貼給 Gemini / ChatGPT，讓 AI 轉成 JSON。',
-                points: [
-                    '點下方按鈕一鍵複製 Prompt',
-                    '把 Prompt 與檔案一起送出，AI 就會回傳 JSON'
-                ]
+                title: '複製給 AI 轉檔',
+                desc: '點下方按鈕複製專屬 Prompt，連同檔案貼給 Gemini 或 ChatGPT 即可。',
+                card: 'prompt',
+                action: 'copy'
             },
             {
                 icon: '🚀',
-                title: '貼上 JSON，開始排課',
-                desc: '把 AI 產生的 JSON 貼回系統，會自動帶入學校、系所與你的畢業進度，接著就能安心排課。',
-                points: [
-                    '點「立即貼上 JSON 匯入」開啟匯入視窗',
-                    '匯入完成後，頂部的「畢業門檻」側頁就會顯示你的學分缺口'
-                ]
+                title: '貼上 JSON 匯入',
+                desc: '把 AI 產出的 JSON 貼進系統，會自動帶入你的學校課表與畢業門檻。',
+                card: 'json',
+                action: 'import'
+            },
+            {
+                icon: '📱',
+                title: '排課與手機截圖',
+                desc: '在右側點選課程排入課表，排完點「📱 手機截圖」就能一頁存成桌布。',
+                card: 'shot',
+                action: 'start'
             }
         ];
+
+        // 每步驟的大字圖卡：淺色系內嵌 SVG（純示意，無互動）
+        const OnboardingArt = ({ kind }) => {
+            const card = 'absolute inset-0 w-full h-full';
+            if (kind === 'docs') {
+                return (
+                    <svg viewBox="0 0 320 160" className={card} preserveAspectRatio="xMidYMid meet">
+                        <rect x="0" y="0" width="320" height="160" fill="#F3EFE8" rx="14" />
+                        <rect x="34" y="26" width="110" height="108" rx="10" fill="#FFFFFF" stroke="#DED6C8" strokeWidth="2" />
+                        <rect x="48" y="42" width="56" height="9" rx="4.5" fill="#C7D2FE" />
+                        <rect x="48" y="62" width="82" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="48" y="76" width="70" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="48" y="90" width="82" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="48" y="106" width="54" height="16" rx="8" fill="#EDE7DB" stroke="#DED6C8" strokeWidth="1.5" />
+                        <text x="75" y="117.5" fontSize="10" fill="#6B5F4E" textAnchor="middle" fontWeight="700">PDF</text>
+                        <rect x="176" y="26" width="110" height="108" rx="10" fill="#FFFFFF" stroke="#DED6C8" strokeWidth="2" />
+                        <rect x="190" y="42" width="60" height="9" rx="4.5" fill="#BBF7D0" />
+                        <rect x="190" y="62" width="82" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="190" y="76" width="62" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="190" y="90" width="76" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="190" y="106" width="62" height="16" rx="8" fill="#EDE7DB" stroke="#DED6C8" strokeWidth="1.5" />
+                        <text x="221" y="117.5" fontSize="10" fill="#6B5F4E" textAnchor="middle" fontWeight="700">XLS</text>
+                        <path d="M150 80 h18 m0 0 l-6 -6 m6 6 l-6 6" stroke="#B9AE9A" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                );
+            }
+            if (kind === 'prompt') {
+                return (
+                    <svg viewBox="0 0 320 160" className={card} preserveAspectRatio="xMidYMid meet">
+                        <rect x="0" y="0" width="320" height="160" fill="#F3EFE8" rx="14" />
+                        <rect x="20" y="34" width="82" height="92" rx="9" fill="#FFFFFF" stroke="#DED6C8" strokeWidth="2" />
+                        <rect x="32" y="48" width="48" height="8" rx="4" fill="#C7D2FE" />
+                        <rect x="32" y="66" width="58" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="32" y="80" width="48" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="32" y="94" width="58" height="6" rx="3" fill="#E8E1D6" />
+                        <rect x="32" y="108" width="40" height="6" rx="3" fill="#E8E1D6" />
+                        <path d="M112 80 h24 m0 0 l-7 -7 m7 7 l-7 7" stroke="#B9AE9A" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                        <rect x="146" y="52" width="58" height="56" rx="12" fill="#FEF3C7" stroke="#E7D9A8" strokeWidth="2" />
+                        <text x="175" y="76" fontSize="13" fill="#8A6D2B" textAnchor="middle" fontWeight="700">Prompt</text>
+                        <text x="175" y="92" fontSize="10" fill="#A08A55" textAnchor="middle">一鍵複製</text>
+                        <path d="M214 80 h20 m0 0 l-7 -7 m7 7 l-7 7" stroke="#B9AE9A" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                        <circle cx="262" cy="72" r="24" fill="#DBEAFE" stroke="#BFDBFE" strokeWidth="2" />
+                        <text x="262" y="78" fontSize="16" fill="#3B82F6" textAnchor="middle" fontWeight="700">AI</text>
+                        <rect x="240" y="104" width="44" height="8" rx="4" fill="#EDE7DB" />
+                        <text x="262" y="134" fontSize="13" fill="#6B5F4E" textAnchor="middle" fontWeight="700">{`{ }`}</text>
+                    </svg>
+                );
+            }
+            if (kind === 'json') {
+                return (
+                    <svg viewBox="0 0 320 160" className={card} preserveAspectRatio="xMidYMid meet">
+                        <rect x="0" y="0" width="320" height="160" fill="#F3EFE8" rx="14" />
+                        <rect x="26" y="28" width="196" height="104" rx="10" fill="#FFFFFF" stroke="#DED6C8" strokeWidth="2" />
+                        <text x="42" y="56" fontSize="11" fill="#9A8E7C" fontFamily="monospace">{`{ "school":`}</text>
+                        <text x="42" y="74" fontSize="11" fill="#9A8E7C" fontFamily="monospace">{`  "dept": "資工",`}</text>
+                        <text x="42" y="92" fontSize="11" fill="#9A8E7C" fontFamily="monospace">{`  "credits": 128`}</text>
+                        <text x="42" y="110" fontSize="11" fill="#9A8E7C" fontFamily="monospace">{`}`}</text>
+                        <rect x="176" y="36" width="10" height="88" rx="5" fill="#F1EADC" />
+                        <rect x="176" y="36" width="10" height="30" rx="5" fill="#C7D2FE" />
+                        <rect x="238" y="34" width="58" height="26" rx="13" fill="#E7F6EC" stroke="#BBF7D0" strokeWidth="1.5" />
+                        <text x="267" y="51" fontSize="10" fill="#3F7D57" textAnchor="middle" fontWeight="700">學校</text>
+                        <rect x="238" y="66" width="58" height="26" rx="13" fill="#E7F6EC" stroke="#BBF7D0" strokeWidth="1.5" />
+                        <text x="267" y="83" fontSize="10" fill="#3F7D57" textAnchor="middle" fontWeight="700">系所</text>
+                        <rect x="238" y="98" width="58" height="26" rx="13" fill="#E7F6EC" stroke="#BBF7D0" strokeWidth="1.5" />
+                        <text x="267" y="115" fontSize="10" fill="#3F7D57" textAnchor="middle" fontWeight="700">學分</text>
+                    </svg>
+                );
+            }
+            return (
+                <svg viewBox="0 0 320 160" className={card} preserveAspectRatio="xMidYMid meet">
+                    <rect x="0" y="0" width="320" height="160" fill="#F3EFE8" rx="14" />
+                    <rect x="22" y="22" width="176" height="116" rx="10" fill="#FFFFFF" stroke="#DED6C8" strokeWidth="2" />
+                    <rect x="36" y="36" width="24" height="16" rx="4" fill="#E8E1D6" />
+                    <rect x="70" y="36" width="24" height="16" rx="4" fill="#E8E1D6" />
+                    <rect x="104" y="36" width="24" height="16" rx="4" fill="#E8E1D6" />
+                    <rect x="138" y="36" width="24" height="16" rx="4" fill="#E8E1D6" />
+                    <rect x="172" y="36" width="12" height="16" rx="4" fill="#E8E1D6" />
+                    <rect x="36" y="64" width="24" height="30" rx="5" fill="#C7D2FE" />
+                    <rect x="70" y="64" width="24" height="30" rx="5" fill="#BAE6FD" />
+                    <rect x="104" y="64" width="24" height="30" rx="5" fill="#FDE68A" />
+                    <rect x="138" y="64" width="24" height="30" rx="5" fill="#BBF7D0" />
+                    <rect x="36" y="104" width="24" height="22" rx="5" fill="#FBCFE8" />
+                    <rect x="104" y="104" width="24" height="22" rx="5" fill="#DDD6FE" />
+                    <rect x="222" y="34" width="70" height="104" rx="12" fill="#2C2620" />
+                    <rect x="229" y="42" width="56" height="80" rx="6" fill="#FAF8F5" />
+                    <rect x="229" y="42" width="56" height="14" rx="6" fill="#EDE7DB" />
+                    <rect x="236" y="64" width="14" height="26" rx="4" fill="#C7D2FE" />
+                    <rect x="254" y="64" width="14" height="26" rx="4" fill="#BBF7D0" />
+                    <rect x="236" y="96" width="14" height="18" rx="4" fill="#FDE68A" />
+                    <rect x="254" y="96" width="14" height="18" rx="4" fill="#BAE6FD" />
+                    <circle cx="257" cy="132" r="4" fill="#8C8175" />
+                </svg>
+            );
+        };
         let aiPromptCache = null;
 
         // 學校名稱正規化：去空白、去除「國立／私立／公立」前綴、英文轉小寫
@@ -1133,6 +1278,11 @@
             const [confirmTarget, setConfirmTarget] = useState(null); // { course, mode }
             const [activeSlot, setActiveSlot] = useState(null); // { dayId, slotId }
 
+            // 手機課表截圖模式（滿版純淨課表：固定週一~週五，節次依已排課程自動縮短）
+            const [showMobileShot, setShowMobileShot] = useState(false);
+            // 純淨截圖切換（隱藏關閉鍵與底部提示，方便直接截圖存成桌布）
+            const [hideShotChrome, setHideShotChrome] = useState(false);
+
             // 關閉歡迎引導：寫入 localStorage，之後進入本頁不再自動彈出
             const dismissOnboarding = useCallback(() => {
                 try {
@@ -1143,11 +1293,14 @@
                 setShowOnboarding(false);
             }, []);
 
-            // ESC 鍵：關閉畢業門檻側頁與歡迎引導
+            // ESC 鍵：關閉手機截圖模式、畢業門檻側頁與歡迎引導
             useEffect(() => {
                 const onKeyDown = (e) => {
                     if (e.key !== 'Escape') return;
-                    if (showOnboarding) {
+                    if (showMobileShot) {
+                        setShowMobileShot(false);
+                        setHideShotChrome(false);
+                    } else if (showOnboarding) {
                         dismissOnboarding();
                     } else if (showGradDrawer) {
                         setShowGradDrawer(false);
@@ -1155,7 +1308,7 @@
                 };
                 window.addEventListener('keydown', onKeyDown);
                 return () => window.removeEventListener('keydown', onKeyDown);
-            }, [showOnboarding, showGradDrawer, dismissOnboarding]);
+            }, [showMobileShot, showOnboarding, showGradDrawer, dismissOnboarding]);
 
             // Edit Form State
             const [formData, setFormData] = useState({
@@ -1692,6 +1845,14 @@
             const expanded = showExtended || mustExpand;
             const visibleDays = expanded ? DAYS : DAYS.slice(0, COMPACT_DAY_COUNT);
             const visibleSlots = expanded ? slots : slots.slice(0, compactSlotCount);
+
+            // 手機截圖模式版面配置（依已排課程自動縮短節次，固定週一~週五）
+            const mobileShotPlan = useMemo(
+                () => computeMobileShotPlan(grid, slots),
+                [grid, slots]
+            );
+            // 手機截圖頂列顯示的學期標籤
+            const shotSemesterLabel = activeMeta ? (activeMeta.short || activeMeta.label || '') : '';
 
             // 統計數字
             const stats = useMemo(() => {
@@ -3496,73 +3657,79 @@
                                 className="absolute inset-0 bg-slate-900/30 backdrop-blur-[3px] anim-fade-in"
                                 onMouseDown={dismissOnboarding}
                             ></div>
-                            <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-stone-200/80 overflow-hidden anim-modal-pop">
+                            <div className="relative w-full max-w-lg bg-[#FAF8F5] rounded-3xl shadow-2xl border border-stone-200/80 overflow-hidden anim-modal-pop">
                                 <button
                                     onClick={dismissOnboarding}
-                                    className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-stone-100 transition"
+                                    className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition"
                                     title="關閉（不再自動彈出）"
                                 >
-                                    <i className="fa-solid fa-xmark"></i>
+                                    <i className="fa-solid fa-xmark text-sm"></i>
                                 </button>
 
                                 <div className="px-6 sm:px-7 pt-6 pb-5">
-                                    <div className="flex items-center gap-2.5 mb-4 pr-8">
+                                    <div className="flex items-center gap-2.5 mb-4 pr-9">
                                         <div className="flex items-center gap-1.5">
                                             {[0, 1, 2, 3].map(i => (
                                                 <span
                                                     key={i}
-                                                    className={`h-1.5 rounded-full transition-all duration-300 ${i === onboardStep ? 'w-6 bg-blue-500' : (i < onboardStep ? 'w-1.5 bg-blue-300' : 'w-1.5 bg-stone-200')}`}
+                                                    className={`h-1.5 rounded-full transition-all duration-300 ${i === onboardStep ? 'w-6 bg-stone-700' : (i < onboardStep ? 'w-1.5 bg-stone-400' : 'w-1.5 bg-stone-200')}`}
                                                 ></span>
                                             ))}
                                         </div>
-                                        <span className="text-[10px] font-bold text-slate-400">步驟 {onboardStep + 1} / 4</span>
+                                        <span className="text-[11px] font-bold text-stone-400">步驟 {onboardStep + 1} / 4</span>
                                     </div>
 
                                     <div key={onboardStep} className="anim-step-in">
-                                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-50 to-stone-100 border border-stone-200/70 flex items-center justify-center text-2xl shadow-sm">
-                                            {ONBOARDING_STEPS[onboardStep].icon}
+                                        {/* 大字圖卡：淺色系 SVG 示意圖 */}
+                                        <div className="relative h-40 w-full rounded-3xl bg-[#F3EFE8] border border-stone-200/70 overflow-hidden shadow-sm">
+                                            <OnboardingArt kind={ONBOARDING_STEPS[onboardStep].card} />
                                         </div>
-                                        <h3 className="mt-3 text-base font-bold text-slate-800 leading-snug">
-                                            {ONBOARDING_STEPS[onboardStep].title}
-                                        </h3>
-                                        <p className="mt-1.5 text-[12px] text-slate-600 leading-relaxed">
+
+                                        <div className="mt-4 flex items-center gap-2.5">
+                                            <div className="w-10 h-10 shrink-0 rounded-2xl bg-white border border-stone-200/80 flex items-center justify-center text-xl shadow-sm">
+                                                {ONBOARDING_STEPS[onboardStep].icon}
+                                            </div>
+                                            <h3 className="text-xl sm:text-2xl font-bold text-stone-800 leading-snug">
+                                                {ONBOARDING_STEPS[onboardStep].title}
+                                            </h3>
+                                        </div>
+
+                                        <p className="mt-2.5 text-base leading-relaxed text-stone-600">
                                             {ONBOARDING_STEPS[onboardStep].desc}
                                         </p>
-                                        <ul className="mt-3 space-y-1.5">
-                                            {ONBOARDING_STEPS[onboardStep].points.map((p, i) => (
-                                                <li
-                                                    key={i}
-                                                    className="flex items-start gap-2 text-[11px] text-slate-600 bg-stone-50 border border-stone-200/70 rounded-xl px-2.5 py-1.5 leading-relaxed"
-                                                >
-                                                    <i className="fa-solid fa-circle-check text-emerald-500 text-[10px] mt-0.5 shrink-0"></i>
-                                                    <span>{p}</span>
-                                                </li>
-                                            ))}
-                                        </ul>
 
-                                        {onboardStep === 2 && (
+                                        {ONBOARDING_STEPS[onboardStep].action === 'copy' && (
                                             <button
                                                 onClick={handleCopyAiPrompt}
-                                                className="mt-3 w-full px-3 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition flex items-center justify-center gap-2"
+                                                className="mt-4 w-full px-4 py-3.5 bg-stone-800 hover:bg-stone-700 text-white rounded-2xl text-sm font-bold shadow-sm transition flex items-center justify-center gap-2"
                                             >
                                                 <i className="fa-solid fa-clipboard"></i> 📋 一鍵複製給 AI 的 Prompt
+                                            </button>
+                                        )}
+
+                                        {ONBOARDING_STEPS[onboardStep].action === 'import' && (
+                                            <button
+                                                onClick={() => { dismissOnboarding(); setIsCreditOpen(true); setCreditTab('completed'); }}
+                                                className="mt-4 w-full px-4 py-3.5 bg-stone-800 hover:bg-stone-700 text-white rounded-2xl text-sm font-bold shadow-sm transition flex items-center justify-center gap-2"
+                                            >
+                                                <i className="fa-solid fa-file-import"></i> 🚀 立即貼上 JSON 匯入
                                             </button>
                                         )}
                                     </div>
                                 </div>
 
-                                <div className="px-6 sm:px-7 py-4 bg-stone-50/70 border-t border-stone-200/70 flex items-center justify-between gap-3">
+                                <div className="px-6 sm:px-7 py-4 bg-[#F3EFE8] border-t border-stone-200/70 flex items-center justify-between gap-3">
                                     <button
                                         onClick={dismissOnboarding}
-                                        className="px-3 py-2 text-slate-500 hover:text-slate-700 hover:bg-stone-100 rounded-xl text-xs font-medium transition"
+                                        className="px-3 py-2 text-stone-500 hover:text-stone-700 hover:bg-stone-200/60 rounded-xl text-xs font-medium transition"
                                     >
-                                        跳過，直接查課表
+                                        跳過
                                     </button>
                                     <div className="flex items-center gap-2">
                                         {onboardStep > 0 && (
                                             <button
                                                 onClick={() => setOnboardStep(s => Math.max(0, s - 1))}
-                                                className="px-3 py-2 text-slate-600 hover:bg-stone-100 border border-stone-200 rounded-xl text-xs font-medium transition"
+                                                className="px-3 py-2 text-stone-600 hover:bg-stone-200/60 border border-stone-200 rounded-xl text-xs font-medium transition"
                                             >
                                                 上一步
                                             </button>
@@ -3570,21 +3737,125 @@
                                         {onboardStep < 3 ? (
                                             <button
                                                 onClick={() => setOnboardStep(s => Math.min(3, s + 1))}
-                                                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-blue-500/20 transition"
+                                                className="px-4 py-2 bg-stone-800 hover:bg-stone-700 text-white rounded-xl text-xs font-bold shadow-sm transition"
                                             >
                                                 下一步 →
                                             </button>
                                         ) : (
                                             <button
-                                                onClick={() => { dismissOnboarding(); setIsCreditOpen(true); setCreditTab('completed'); }}
-                                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition"
+                                                onClick={() => dismissOnboarding()}
+                                                className="px-4 py-2 bg-stone-800 hover:bg-stone-700 text-white rounded-xl text-xs font-bold shadow-sm transition"
                                             >
-                                                🚀 立即貼上 JSON 匯入
+                                                開始使用
                                             </button>
                                         )}
                                     </div>
                                 </div>
                             </div>
+                        </div>
+                    )}
+
+                    {/* ================= 手機課表截圖模式 (Mobile Screenshot View) ================= */}
+                    {showMobileShot && (
+                        <div className="fixed inset-0 z-[80] h-[100dvh] flex flex-col bg-[#FAF8F5] no-print">
+                            {/* 頂部極細列：標題 + 學期標籤 + 關閉鍵（點標題可切換純淨模式） */}
+                            <div className="flex items-center justify-between gap-2 px-3 py-1.5 shrink-0">
+                                <button
+                                    onClick={() => setHideShotChrome(v => !v)}
+                                    className="min-w-0 text-left group"
+                                    title="點擊切換純淨截圖模式（隱藏關閉鍵與底部提示）"
+                                >
+                                    <span className={`text-[12px] font-bold transition truncate block ${hideShotChrome ? 'text-stone-200' : 'text-stone-700 group-hover:text-stone-900'}`}>
+                                        {title || '我的預排課表'}
+                                    </span>
+                                    {shotSemesterLabel && (
+                                        <span className={`text-[9px] block truncate ${hideShotChrome ? 'text-stone-200' : 'text-stone-400'}`}>{shotSemesterLabel}</span>
+                                    )}
+                                </button>
+                                {!hideShotChrome && (
+                                    <button
+                                        onClick={() => { setShowMobileShot(false); setHideShotChrome(false); }}
+                                        className="w-7 h-7 rounded-full bg-stone-900/10 text-stone-500 hover:bg-stone-900/20 hover:text-stone-800 transition flex items-center justify-center shrink-0"
+                                        title="關閉（ESC）"
+                                    >
+                                        <i className="fa-solid fa-xmark text-[11px]"></i>
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* 主體課表：週一 ~ 週五，節次依已排課程自動縮短 */}
+                            <div className="flex-1 min-h-0 p-2">
+                                <table className="w-full h-full table-fixed border-collapse">
+                                    <colgroup>
+                                        <col style={{ width: '2.5rem' }} />
+                                        {DAYS.slice(0, 5).map(d => <col key={d.id} />)}
+                                    </colgroup>
+                                    <thead>
+                                        <tr className="bg-[#F3EFE8]">
+                                            <th className="py-1 px-0.5 text-center text-[9px] font-bold text-stone-400 border-b border-stone-200">
+                                                節
+                                            </th>
+                                            {DAYS.slice(0, 5).map(day => (
+                                                <th key={day.id} className="py-1 px-1 text-center text-[11px] font-bold text-stone-700 border-b border-l border-stone-200">
+                                                    {day.name}
+                                                </th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {mobileShotPlan.rows.map(slot => {
+                                            const startTime = String(slot.time || '').split(' - ')[0];
+                                            return (
+                                                <tr key={slot.id} className="align-top">
+                                                    <td className="py-1 px-0.5 text-center bg-[#F3EFE8] border-b border-stone-200 align-middle">
+                                                        <div className="text-[9px] font-bold text-stone-600 leading-none">{slot.id}</div>
+                                                        <div className="text-[8px] text-stone-400 leading-none mt-0.5 whitespace-nowrap">{startTime}</div>
+                                                    </td>
+                                                    {DAYS.slice(0, 5).map(day => {
+                                                        const key = `${day.id}-${slot.id}`;
+                                                        if (mobileShotPlan.covered[key]) return null; // 已被上方課程合併（rowSpan）
+                                                        const cell = grid[key];
+                                                        const course = cell ? courses[cell.uid] : null;
+                                                        const styleObj = getColorStyle(course ? course.color : 'slate');
+                                                        const span = mobileShotPlan.rowSpans[key] || 1;
+                                                        const isAnchor = cell && Number(cell.spanIndex) === 1;
+                                                        return (
+                                                            <td
+                                                                key={day.id}
+                                                                rowSpan={span > 1 ? span : undefined}
+                                                                className="p-1 border-b border-l border-stone-200 align-top h-full"
+                                                            >
+                                                                {course ? (
+                                                                    <div
+                                                                        title={courseTooltip(course)}
+                                                                        className={`h-full w-full rounded-lg border px-1.5 py-1 flex flex-col justify-center gap-0.5 shadow-sm ${styleObj.cardBg} ${styleObj.border} ${styleObj.text}`}
+                                                                    >
+                                                                        <span className="font-bold text-[11px] leading-tight line-clamp-3 break-words">
+                                                                            {course.name}
+                                                                        </span>
+                                                                        {isAnchor && (course.room || course.instructor) && (
+                                                                            <span className="text-[9px] opacity-75 truncate">
+                                                                                <i className="fa-solid fa-location-dot text-[8px] mr-0.5"></i>
+                                                                                {course.room || course.instructor}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                ) : null}
+                                                            </td>
+                                                        );
+                                                    })}
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {!hideShotChrome && (
+                                <div className="shrink-0 text-center text-[10px] text-stone-400 px-3 pb-2">
+                                    點擊上方標題可切換純淨截圖模式 ｜ 適合手機截圖存成桌布
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -3671,6 +3942,14 @@
                                     className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-medium shadow-sm transition flex items-center gap-1.5"
                                 >
                                     <i className="fa-solid fa-print"></i> 列印 / PDF
+                                </button>
+
+                                <button
+                                    onClick={() => { setShowMobileShot(true); setHideShotChrome(false); }}
+                                    className="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-medium shadow-sm shadow-amber-500/20 transition flex items-center gap-1.5"
+                                    title="手機截圖模式：滿版純淨課表（固定週一~週五，節次自動縮短）"
+                                >
+                                    <span className="text-sm leading-none">📱</span> 手機截圖
                                 </button>
 
                                 <button
