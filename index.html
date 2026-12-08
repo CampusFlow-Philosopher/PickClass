@@ -61,6 +61,14 @@
             opacity: 0.35;
             filter: grayscale(1);
         }
+        /* 國文 / 英文 同科互斥（已排入同群組語言課 → 反灰禁選） */
+        .op-lang-blocked {
+            opacity: 0.5;
+            filter: grayscale(1);
+        }
+        .op-lang-blocked:hover {
+            opacity: 0.5;
+        }
 
         /* ===== 列印模式 Print Styles ===== */
         @media print {
@@ -382,6 +390,22 @@
         const CONFIG_CATS = ['院必修', '系必修', '系選修', '系外選修', '體育', '國英文'];
         // 全校性課程（通識/國英文/體育）所屬的虛擬學系
         const COMMON_DEPT = '共同/其他';
+
+/**
+ * 語言群組判定（國文 / 英文 同科互斥）
+ *   - 僅適用「國英文」類別，或 共同/其他 且名稱含 國文 / 英文 的課程
+ *   - 回傳 '國文' | '英文' | null
+ */
+function getLangGroup(course) {
+    if (!course) return null;
+    const name = String(course.name || '');
+    const isLangCourse = course.category === '國英文'
+        || (course.department === COMMON_DEPT && (name.indexOf('國文') !== -1 || name.indexOf('英文') !== -1));
+    if (!isLangCourse) return null;
+    if (name.indexOf('國文') !== -1) return '國文';
+    if (name.indexOf('英文') !== -1) return '英文';
+    return null;
+}
         const GEN_AREAS = ['社會', '自然', '人文'];
         const ALL_DEPT = '__ALL__';
 
@@ -1097,6 +1121,7 @@
             const isSelected = !!st.isSelected;
             const isCompleted = !!st.isCompleted;
             const isRetake = !!st.isRetake;
+            const isLangBlocked = !!st.sameLangHolder;   // 國文 / 英文 同科互斥 → 反灰禁選
             const completedSem = st.completedRecord ? (st.completedRecord.semester || '過往學期') : '';
             const retakeSem = st.retakeRecord ? (st.retakeRecord.semester || '過往學期') : '';
             // 週六/週日 或 第 11~13 節（緊湊模式看不到 → 額外標示提醒）
@@ -1109,9 +1134,9 @@
                     onDragStart={onDragStart}
                     onClick={onClick}
                     title={courseTooltip(course)}
-                    className={`group relative rounded-xl border px-2.5 ${dense ? 'py-1.5' : 'py-2'} pr-[4.2rem] transition-all duration-200 cursor-pointer hover:shadow-md hover:-translate-y-px ${style.cardBg} ${style.border} ${style.text} ${isConflict ? 'cursor-not-allowed' : ''} ${isRetake ? 'ring-2 ring-orange-400 ring-offset-1 ring-offset-white' : ''}`}
+                    className={`group relative rounded-xl border px-2.5 ${dense ? 'py-1.5' : 'py-2'} pr-[4.2rem] transition-all duration-200 cursor-pointer hover:shadow-md hover:-translate-y-px ${style.cardBg} ${style.border} ${style.text} ${(isConflict || isLangBlocked) ? 'cursor-not-allowed' : ''} ${isRetake ? 'ring-2 ring-orange-400 ring-offset-1 ring-offset-white' : ''}`}
                 >
-                    <div className={isConflict ? 'op-conflict' : (isCompleted ? 'op-completed' : (isFulfilled ? 'op-faded' : ''))}>
+                    <div className={isConflict ? 'op-conflict' : (isLangBlocked ? 'op-lang-blocked' : (isCompleted ? 'op-completed' : (isFulfilled ? 'op-faded' : '')))}>
                         <div className="flex items-start justify-between gap-2">
                             <span className="text-[13px] font-bold leading-tight line-clamp-2">{course.name}</span>
                             {course.courseCode && (
@@ -1171,6 +1196,11 @@
                     {st.sameCodeHolder && (
                         <span className="absolute right-1.5 top-1.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 shadow-sm">
                             代碼已選
+                        </span>
+                    )}
+                    {isLangBlocked && (
+                        <span className="absolute right-1.5 top-1.5 text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-300 rounded px-1 py-0.5 shadow-sm">
+                            本學期已選{getLangGroup(course)}
                         </span>
                     )}
                 </div>
@@ -1251,6 +1281,9 @@
             // 右側學系
             // ⚠ 未匯入個人檔 JSON 前不預設任何學系（空字串 = 未設定）
             const [department, setDepartment] = useState('');
+            // 系所自動對齊閘門：只有「匯入個人檔 JSON / 切換學校 / 初始尚未設定系所」才允許自動對齊
+            //   ⚠ 使用者手動切換外系後 → 不得再被強制扳回本系
+            const pendingDeptAlignRef = useRef(false);
             // 左側課程池過濾
             const [poolFilter, setPoolFilter] = useState('all');
             // 左側課程池關鍵字搜尋
@@ -1490,12 +1523,25 @@
             );
 
             // 匯入 JSON 後：命中學校並載入該校課表 → 自動模糊對齊系所
+            // ⚠ 閘門：僅「匯入個人檔 JSON / 切換學校 / 尚未選擇系所（初始為空）」時才自動對齊
+            //    使用者手動切換外系後 → 不得再被強制扳回本系
+            const lastAlignedSchoolRef = useRef('');
             useEffect(() => {
                 if (!hasSchool || !matchedSchool) return;
                 const rawDept = (userProfile.studentDepartment || '').trim();
                 if (!rawDept) return;
+                // 切換學校 → 允許重新對齊系所一次
+                if (lastAlignedSchoolRef.current !== matchedSchool.name) {
+                    lastAlignedSchoolRef.current = matchedSchool.name;
+                    pendingDeptAlignRef.current = true;
+                }
+                // 尚未選擇系所（初始空值）→ 允許自動對齊
+                if (!department) pendingDeptAlignRef.current = true;
+                // 閘門關閉 → 使用者已手動切換學系（含外系）→ 不再自動扳回
+                if (!pendingDeptAlignRef.current) return;
                 const hit = fuzzyMatchDepartment(rawDept, departments, DB);
                 if (hit && hit !== department) setDepartment(hit);
+                pendingDeptAlignRef.current = false;
             }, [hasSchool, matchedSchool, userProfile.studentDepartment, departments, DB, department]);
 
             // 缺校／缺系提示資訊：{ reason: 'school' | 'dept', school, dept }
@@ -1773,6 +1819,17 @@
                 return s;
             }, [selectedCourses]);
 
+            // 本學期已排入的「國文 / 英文」語言群組（同科互斥：國文僅能選一門、英文僅能選一門）
+            //   Map<string, Course>：key = '國文' | '英文'，value = 目前佔用該群組的課程
+            const selectedLangGroups = useMemo(() => {
+                const m = new Map();
+                selectedCourses.forEach(c => {
+                    const g = getLangGroup(c);
+                    if (g && !m.has(g)) m.set(g, c);
+                });
+                return m;
+            }, [selectedCourses]);
+
             // Phase 11：另一學期的課表快照（對稱：上學期看下學期、下學期看上學期）
             // Phase 13：改由 manifest 的 overlayPartner 定義配對學期（支援多學期）
             //   overlayPartner 為空值 → 安全停用疊加
@@ -1994,7 +2051,7 @@
                         inGridAreaCount[area] += 1;
                     } else if (c.category === CATEGORY_OUT_ELECTIVE) {
                         inElectiveOut += cr;
-                    } else if (c.category === '系選修') {
+                    } else if (c.category === '系選修' || c.category === '系必修') {
                         // 依開課學系判斷系內 / 系外
                         // 非學士班獨立分流後的課程帶有 baseDept（原始學系），需一併比對
                         const effectiveDept = c.baseDept || c.department;
@@ -2002,8 +2059,15 @@
                             && c.department !== studentDept
                             && effectiveDept !== studentDept
                             && c.department !== COMMON_DEPT;
-                        if (isOut) inElectiveOut += cr;
-                        else inElectiveIn += cr;
+                        if (isOut && (c.category === '系選修' || Boolean(studentDept))) {
+                            // 跨系修讀外系的「系必修 / 系選修」→ 皆計入系外選修（不誤計入本系系必修）
+                            inElectiveOut += cr;
+                        } else if (c.category === '系選修') {
+                            inElectiveIn += cr;
+                        } else {
+                            inGrid[c.category] += cr;
+                            inGridCount[c.category] += 1;
+                        }
                     } else if (inGrid[c.category] !== undefined) {
                         inGrid[c.category] += cr;
                         inGridCount[c.category] += 1;
@@ -2216,10 +2280,15 @@
                 const sameCodeHolder = (!isSelected && course.courseCode && selectedCourseCodes.has(String(course.courseCode)))
                     ? (selectedCourses.find(c => String(c.courseCode) === String(course.courseCode)) || null)
                     : null;
-                const conflicts = (isSelected || sameCodeHolder) ? [] : getConflicts(course);
+                // 國文 / 英文 同科互斥：本學期已排入任一門同群組語言課 → 其餘同科反灰禁選
+                const langGroup = getLangGroup(course);
+                const sameLangHolder = (!isSelected && !sameCodeHolder && langGroup && selectedLangGroups.has(langGroup))
+                    ? selectedLangGroups.get(langGroup)
+                    : null;
+                const conflicts = (isSelected || sameCodeHolder || sameLangHolder) ? [] : getConflicts(course);
                 const isConflict = conflicts.length > 0;
                 const needed = isCategoryNeeded(course.category, course.subCategory);
-                const isFulfilled = !isSelected && !sameCodeHolder && !isConflict && !needed
+                const isFulfilled = !isSelected && !sameCodeHolder && !sameLangHolder && !isConflict && !needed
                     && course.category !== CATEGORY_OTHER;   // 「其他」不因門檻而視為已修足
                 // 歷年已修課程比對（課名正規化後比對；體育課需課名完全相同）
                 const ckey = normalizeCourseName(course.name);
@@ -2229,9 +2298,10 @@
                 const isRetake = !!retakeRecord && !completedRecord;
                 return {
                     isSelected, isConflict, isFulfilled, isNeeded: needed, conflicts, sameCodeHolder,
+                    sameLangHolder, langGroup,
                     isCompleted, isRetake, completedRecord, retakeRecord
                 };
-            }, [selectedUids, selectedCourseCodes, selectedCourses, getConflicts, isCategoryNeeded, completedStats]);
+            }, [selectedUids, selectedCourseCodes, selectedCourses, selectedLangGroups, getConflicts, isCategoryNeeded, completedStats]);
 
             // 自動下沉排序：
             //   Rank 0 待重修（isRetake）
@@ -2515,6 +2585,17 @@
                         return false;
                     }
                 }
+                // 國文 / 英文 同科互斥：課表內已有同群組語言課 → 禁止再排入
+                const langGroup = getLangGroup(course);
+                if (langGroup) {
+                    const langHolder = Object.keys(cur.courses)
+                        .map(k => cur.courses[k])
+                        .find(c => getLangGroup(c) === langGroup);
+                    if (langHolder) {
+                        triggerToast(`本學期已排入「${langHolder.name}」，不可重複選修同科`, 'error');
+                        return false;
+                    }
+                }
                 const conflicts = conflictsOf(course, cur.courses);
                 if (conflicts.length) {
                     toastConflict(course, conflicts);
@@ -2562,6 +2643,10 @@
                 }
                 if (st.sameCodeHolder) {
                     triggerToast(`代碼 ${course.courseCode} 已被「${st.sameCodeHolder.name}」佔用（${st.sameCodeHolder.department}），不可重複選課`, 'error');
+                    return;
+                }
+                if (st.sameLangHolder) {
+                    triggerToast(`本學期已排入「${st.sameLangHolder.name}」，不可重複選修同科`, 'error');
                     return;
                 }
                 if (st.isConflict) {
@@ -2998,6 +3083,8 @@
                     if (deptHit) { nextDept = deptHit; deptAligned = true; }
                 }
 
+                // ⚠ 匯入個人檔 JSON → 允許自動重新對齊系所一次（之後使用者手動切換外系不再被扳回）
+                pendingDeptAlignRef.current = true;
                 setUserProfile(p => ({
                     ...p,
                     school: nextSchool,
@@ -3275,7 +3362,17 @@
                                 completedCourses: parsed.userProfile.completedCourses
                             });
                         }
-                        if (parsed.department) setDepartment(parsed.department);
+                        if (parsed.department) {
+                            setDepartment(parsed.department);
+                            // ⚠ 課表資料匯入（還原存檔）→ 保留匯入的學系，不被自動對齊覆蓋
+                            pendingDeptAlignRef.current = false;
+                            const importedSchool = (parsed.userProfile && parsed.userProfile.school)
+                                ? String(parsed.userProfile.school).trim() : '';
+                            const importedMatched = importedSchool ? matchSchool(importedSchool, schoolPool) : null;
+                            lastAlignedSchoolRef.current = (importedMatched && importedMatched.name)
+                                || importedSchool
+                                || lastAlignedSchoolRef.current;
+                        }
                         if (parsed.title) setTitle(parsed.title);
                         setIsBackupOpen(false);
                         setImportText('');
@@ -3286,7 +3383,7 @@
                 } catch (e) {
                     triggerToast('JSON 解析錯誤，請檢查語法', 'error');
                 }
-            }, [importText, triggerToast]);
+            }, [importText, triggerToast, schoolPool]);
 
             /* ---------- 4.12 衍生顯示 ---------- */
 
@@ -4067,6 +4164,47 @@
                                             <i className="fa-solid fa-xmark text-[8px]"></i>
                                         </button>
                                     )}
+                                </div>
+
+                                {/* 通識門檻精簡進度小框：總進度 + 人文／自然／社會三領域缺口 */}
+                                <div className="rounded-xl bg-[#FAF8F5] border border-stone-200/80 p-2.5 mb-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] font-bold text-stone-500 tracking-wide">通識門檻</span>
+                                        {num(gen.target, 0) > 0 ? (
+                                            <span className="text-[10px] font-bold tabular-nums">
+                                                <span className="text-stone-700">{num(gen.total, 0)} / {num(gen.target, 0)}</span>
+                                                <span className="text-stone-400 font-medium ml-0.5">學分</span>
+                                                {num(gen.remaining, 0) > 0
+                                                    ? <span className="ml-1 text-amber-600">還差 {num(gen.remaining, 0)} 學分</span>
+                                                    : <span className="ml-1 text-emerald-600">已達標</span>}
+                                            </span>
+                                        ) : (
+                                            <span className="text-[10px] font-bold text-stone-400">未設定</span>
+                                        )}
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-1.5 mt-1.5">
+                                        {['人文', '自然', '社會'].map(a => {
+                                            const area = (gen.areas && gen.areas[a]) ? gen.areas[a] : { current: 0, min: 0 };
+                                            const cur = num(area.current, 0);
+                                            const min = num(area.min, 0);
+                                            const notSet = min <= 0;
+                                            const ok = !notSet && cur >= min;
+                                            return (
+                                                <div
+                                                    key={a}
+                                                    title={`${a} 通識：實得 ${cur} 學分 / 下限 ${min} 學分`}
+                                                    className={`rounded-lg px-1 py-1 text-center leading-none ${notSet
+                                                        ? 'bg-stone-100 text-stone-400'
+                                                        : (ok ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-700 border border-amber-200')}`}
+                                                >
+                                                    <div className="text-[9px] font-bold">{a}</div>
+                                                    <div className="text-[10px] font-bold tabular-nums mt-1">
+                                                        {notSet ? '未設定' : `${cur}/${min}`}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
 
                                 <div className="flex flex-wrap gap-1 mb-2.5">
