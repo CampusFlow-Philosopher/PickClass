@@ -33,7 +33,7 @@
           "label": "115 上",
           "shortLabel": "115-1",
           "defaultTitle": "115 學年度 第一學期 課程預估表",
-          "file": "./courses_data/NQU_115_1.json",
+          "file": "./courses_data/schools/NQU/115_1.json",
           "storageKey": "semester_course_planner_v3",
           "overlayPartner": "NQU_115_2",
           "hasTempCodes": false
@@ -44,7 +44,7 @@
           "label": "115 下",
           "shortLabel": "115-2",
           "defaultTitle": "115 學年度 第二學期 預排課表",
-          "file": "./courses_data/NQU_115_2.json",
+          "file": "./courses_data/schools/NQU/115_2.json",
           "storageKey": "semester_course_planner_v3_sem_115_2",
           "overlayPartner": "NQU_115_1",
           "hasTempCodes": true
@@ -55,7 +55,7 @@
           "label": "114 下",
           "shortLabel": "114-2",
           "defaultTitle": "114 學年度 第二學期 預排課表",
-          "file": "./courses_data/NQU_114_2.json",
+          "file": "./courses_data/schools/NQU/114_2.json",
           "storageKey": "semester_course_planner_v3_sem2",
           "overlayPartner": "NQU_115_1",
           "hasTempCodes": false

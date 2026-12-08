@@ -740,7 +740,7 @@
                     dbLabel: t.shortLabel || t.label || t.id,
                     accent: ['amber', 'sky', 'violet', 'emerald'][i % 4],
                     hint: t.hasTempCodes
-                        ? 'ⓘ 115 下課程庫的「選課代碼」為暫時代碼（TMP1152-xxx）；待校方公布正式選課代碼後重跑 courses_data/convert_txt.py 即自動更新。'
+                        ? 'ⓘ 115 下課程庫的「選課代碼」為暫時代碼（TMP1152-xxx）；待校方公布正式選課代碼後重跑 courses_data/tools/convert_txt.py 即自動更新。'
                         : ''
                 };
             });
@@ -761,21 +761,21 @@
                         id: 'NQU_115_1', legacyKey: 'sem1',
                         label: '☀️ 上學期課表 (115-1 現況)', shortLabel: '115-1',
                         defaultTitle: '115 學年度 第一學期 課程預估表',
-                        file: './courses_data/NQU_115_1.json', storageKey: STORAGE_KEY,
+                        file: './courses_data/schools/NQU/115_1.json', storageKey: STORAGE_KEY,
                         overlayPartner: 'NQU_115_2', hasTempCodes: false
                     },
                     {
                         id: 'NQU_115_2', legacyKey: 'sem2',
                         label: '❄️ 下學期課表 (115 下)', shortLabel: '115-2',
                         defaultTitle: '115 學年度 第二學期 預排課表',
-                        file: './courses_data/NQU_115_2.json', storageKey: SEM_115_2_STORAGE_KEY,
+                        file: './courses_data/schools/NQU/115_2.json', storageKey: SEM_115_2_STORAGE_KEY,
                         overlayPartner: 'NQU_115_1', hasTempCodes: true
                     },
                     {
                         id: 'NQU_114_2', legacyKey: 'sem_114_2',
                         label: '🗄️ 114 下學期課表', shortLabel: '114-2',
                         defaultTitle: '114 學年度 第二學期 預排課表',
-                        file: './courses_data/NQU_114_2.json', storageKey: SEM2_STORAGE_KEY,
+                        file: './courses_data/schools/NQU/114_2.json', storageKey: SEM2_STORAGE_KEY,
                         overlayPartner: 'NQU_115_1', hasTempCodes: false
                     }
                 ]

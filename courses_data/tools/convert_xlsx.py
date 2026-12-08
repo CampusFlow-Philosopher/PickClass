@@ -5,12 +5,12 @@
  convert_xlsx.py — 真實全校開課資料 (Excel) → courses_db.js 轉換器
 -------------------------------------------------------------------------------
  用法：
-     python courses_data/convert_xlsx.py                # 轉換並覆寫 courses_db.js
-     python courses_data/convert_xlsx.py --dry-run      # 只做解析驗證，不寫檔
-     python courses_data/convert_xlsx.py --report out.txt
-     python courses_data/convert_xlsx.py --xlsx "D:\\path\\新增 文字文件.xlsx"
-     python courses_data/convert_xlsx.py --xlsx 114下課程查詢結果.xlsx --out courses_data/courses_db_114_2.js --var-name COURSE_DB_114_2
-     python courses_data/convert_xlsx.py --out courses_data/NQU_115_1.json   # 輸出純 JSON 陣列
+     python courses_data/tools/convert_xlsx.py                # 轉換並覆寫 courses_db.js
+     python courses_data/tools/convert_xlsx.py --dry-run      # 只做解析驗證，不寫檔
+     python courses_data/tools/convert_xlsx.py --report out.txt
+     python courses_data/tools/convert_xlsx.py --xlsx "D:\\path\\新增 文字文件.xlsx"
+     python courses_data/tools/convert_xlsx.py --xlsx 114下課程查詢結果.xlsx --out courses_data/courses_db_114_2.js --var-name COURSE_DB_114_2
+     python courses_data/tools/convert_xlsx.py --out courses_data/schools/NQU/115_1.json   # 輸出純 JSON 陣列
 
  設計原則：
    1. **可重複執行 (idempotent)**：每次執行都從 Excel 重新產生 courses_db.js，
@@ -23,7 +23,7 @@
   輸出格式（依 --out 的副檔名自動判斷）：
       .json → 純 JSON 陣列（UTF-8 無 BOM、ensure_ascii=False）　供前端 fetch() 直接載入
       .js   → window.COURSE_DB = [ ... ]　 (供 code_artifact.html 以 <script> 載入)
- 欄位規格詳見 courses_data/README.md §3 / §7。
+ 欄位規格詳見 courses_data/tools/README.md §3 / §7。
 ===============================================================================
 """
 
@@ -58,10 +58,31 @@ def _require_openpyxl():
 # ----------------------------------------------------------------------------
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+
+
+def _find_project_dir(start_dir):
+    """由腳本所在位置向上尋找專案根目錄（含 index.html 或 .git 的目錄）。
+
+    腳本搬遷至 courses_data/tools/ 後仍能正確解析專案根目錄，
+    同時相容舊版直接置於 courses_data/ 的結構。
+    """
+    cur = os.path.abspath(start_dir)
+    for _ in range(8):
+        if os.path.exists(os.path.join(cur, "index.html")) or os.path.exists(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    # 備援：tools/ → courses_data/ → 專案根目錄
+    return os.path.dirname(os.path.dirname(os.path.dirname(SCRIPT_DIR)))
+
+
+PROJECT_DIR = _find_project_dir(SCRIPT_DIR)
+DATA_DIR = os.path.join(PROJECT_DIR, "courses_data")
 
 DEFAULT_XLSX = os.path.join(PROJECT_DIR, "新增 文字文件.xlsx")
-DEFAULT_OUT = os.path.join(SCRIPT_DIR, "courses_db.js")
+DEFAULT_OUT = os.path.join(DATA_DIR, "courses_db.js")
 
 SHEET_DETAIL = "課程明細"
 
@@ -635,8 +656,8 @@ def write_js(courses, out_path, var_name="COURSE_DB", source_label=None, source_
     lines.append(f" * 全域變數：window.{var_name}")
     lines.append(f" * 產生時間：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     lines.append(f" * 課程筆數：{len(courses)}")
-    lines.append(" * 產生方式：python courses_data/convert_xlsx.py")
-    lines.append(" * 欄位規格：見 courses_data/README.md §3 / §7")
+    lines.append(" * 產生方式：python courses_data/tools/convert_xlsx.py")
+    lines.append(" * 欄位規格：見 courses_data/tools/README.md §3 / §7")
     lines.append(" * " + "=" * 74 + " */")
     lines.append("")
     lines.append(f"window.{var_name} = [")

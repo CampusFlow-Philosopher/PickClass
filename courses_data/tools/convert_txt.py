@@ -5,15 +5,15 @@
  convert_txt.py — 校方「課程資料查詢」結果 (.txt / TSV) → courses_db.js 轉換器
 -------------------------------------------------------------------------------
  用法：
-     python courses_data/convert_txt.py                       # 轉換並覆寫 courses_db_115_2.js
-     python courses_data/convert_txt.py --dry-run             # 只做解析驗證，不寫檔
-     python courses_data/convert_txt.py --undergrad-only       # 僅保留「日間部學士班」
-     python courses_data/convert_txt.py --report out.txt      # 另存驗證報告
-     python courses_data/convert_txt.py \
+     python courses_data/tools/convert_txt.py                       # 轉換並覆寫 courses_db_115_2.js
+     python courses_data/tools/convert_txt.py --dry-run             # 只做解析驗證，不寫檔
+     python courses_data/tools/convert_txt.py --undergrad-only       # 僅保留「日間部學士班」
+     python courses_data/tools/convert_txt.py --report out.txt      # 另存驗證報告
+     python courses_data/tools/convert_txt.py \
          --txt "115下課程查詢結果.txt" \
          --out "courses_data/courses_db_115_2.js" \
          --var-name COURSE_DB_115_2
-     python courses_data/convert_txt.py --out courses_data/NQU_115_2.json    # 輸出純 JSON 陣列
+     python courses_data/tools/convert_txt.py --out courses_data/schools/NQU/115_2.json    # 輸出純 JSON 陣列
 
  來源檔格式（校方課務系統「課程資料查詢」純文字輸出，Tab 分隔）：
      ※ 前段為「查詢條件說明」（學年學期 / 學制 / 科系 ...），需整段略過
@@ -42,7 +42,7 @@
   輸出格式（依 --out 的副檔名自動判斷）：
       .json → 純 JSON 陣列（UTF-8 無 BOM、ensure_ascii=False）　供前端 fetch() 直接載入
       .js   → window.COURSE_DB_115_2 = [ ... ]　 (供 code_artifact.html 以 <script> 載入)
- 欄位規格詳見 courses_data/README.md §3 / §7。
+ 欄位規格詳見 courses_data/tools/README.md §3 / §7。
 ================================================================================
 """
 
@@ -62,18 +62,20 @@ for _stream in ("stdout", "stderr"):
         pass
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
-sys.path.insert(0, SCRIPT_DIR)
+sys.path.insert(0, SCRIPT_DIR)          # 確保可 import 同目錄的 convert_xlsx
 sys.dont_write_bytecode = True          # 不在專案內產生 __pycache__（保持資料夾乾淨）
 
 import convert_xlsx as cx          # 共用清洗 / 解析 / 驗證 / 輸出邏輯
+
+PROJECT_DIR = cx.PROJECT_DIR        # 專案根目錄（自動向上搜尋 index.html / .git）
+DATA_DIR = cx.DATA_DIR              # 資料根目錄（courses_data/）
 
 # ----------------------------------------------------------------------------
 # 常數
 # ----------------------------------------------------------------------------
 
 DEFAULT_TXT = os.path.join(PROJECT_DIR, "115下課程查詢結果.txt")
-DEFAULT_OUT = os.path.join(SCRIPT_DIR, "courses_db_115_2.js")
+DEFAULT_OUT = os.path.join(DATA_DIR, "courses_db_115_2.js")
 DEFAULT_VAR_NAME = "COURSE_DB_115_2"
 DEFAULT_TMP_PREFIX = "TMP1152"
 
