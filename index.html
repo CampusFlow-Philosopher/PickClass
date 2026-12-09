@@ -846,6 +846,13 @@ function getLangGroup(course) {
             return Number.isFinite(n) ? n : d;
         };
 
+        // 有限數值守門：所有「對外輸出」的數值一律經過此函式，杜絕 NaN / Infinity 外洩到 UI
+        //   ⚠ 與 num() 的差異：num() 可指定 fallback 值；fin() 一律回退 0（用於統計欄位）
+        const fin = (v) => {
+            const n = Number(v);
+            return Number.isFinite(n) ? n : 0;
+        };
+
         const dayName = (d) => ['週一', '週二', '週三', '週四', '週五'][d - 1] || '週?';
 
         const getColorStyle = (colorId) =>
@@ -1058,7 +1065,8 @@ function getLangGroup(course) {
                 const k = backupKeyOf(c);
                 if (!k || backupKeys.has(k)) return false;
                 backupKeys.add(k);
-                backupList.push({ ...c, uid: c.uid || c.id, id: c.id || c.uid });
+                // ⚠ 學分一律經 num(..., 0) 正規化 → 杜絕字串 / undefined 造成後續加總 NaN
+                backupList.push({ ...c, uid: c.uid || c.id, id: c.id || c.uid, credits: num(c.credits, 0) });
                 return true;
             };
 
@@ -1113,7 +1121,7 @@ function getLangGroup(course) {
                     stats.toBackup++;
                     return;
                 }
-                const record = { ...cand, uid, id: cand.id || uid, baseDept: cand.baseDept || '' };
+                const record = { ...cand, uid, id: cand.id || uid, baseDept: cand.baseDept || '', credits: num(cand.credits, 0) };
                 courses[uid] = record;
                 (record.schedules || []).forEach(sc => {
                     const slots = [...(sc.slots || [])].sort((a, b) => a - b);
@@ -1156,6 +1164,9 @@ function getLangGroup(course) {
             return {
                 E_in, E_out, E_out_raw, capOut, capElective, minElective,
                 total,
+                // ⚠ 別名：呼叫端（creditStats）以 electiveTotal 解構此物件；
+                //   舊版僅回傳 total，導致 electiveTotal === undefined → NaN 外洩至 totalStats
+                electiveTotal: total,
                 earnedIn, earnedOut,
                 inIn, inOut,
                 overOut: capOut > 0 ? Math.max(0, E_out_raw - capOut) : 0,           // 系外超修（不計入）
@@ -2353,25 +2364,25 @@ function getLangGroup(course) {
                 // 一般類別
                 const general = {};
                 CATEGORIES.forEach(cat => {
-                    const earned = earnedCreditsFor(cat);
-                    const earnedCount = earnedCountFor(cat);
-                    const target = num(creditConfig.target[cat], 0);
-                    const targetCount = num(creditConfig.targetCount && creditConfig.targetCount[cat], 0);
+                    const earned = fin(earnedCreditsFor(cat));
+                    const earnedCount = fin(earnedCountFor(cat));
+                    const target = fin(creditConfig.target[cat]);
+                    const targetCount = fin(creditConfig.targetCount && creditConfig.targetCount[cat]);
                     let current, inGridVal, isNeeded;
                     if (cat === '系選修') {
                         // 選修採用分拆後的總採計學分
-                        current = electiveTotal;
-                        inGridVal = inElectiveIn + inElectiveOut;
-                        isNeeded = electiveTotal < target;
+                        current = fin(electiveTotal);
+                        inGridVal = fin(inElectiveIn + inElectiveOut);
+                        isNeeded = current < target;
                     } else {
-                        current = earned + inGrid[cat];
-                        inGridVal = inGrid[cat];
+                        current = fin(earned + inGrid[cat]);
+                        inGridVal = fin(inGrid[cat]);
                         const needByCredit = current < target;
                         const needByCount = targetCount > 0 && (earnedCount + inGridCount[cat]) < targetCount;
                         isNeeded = needByCredit || needByCount;
                     }
-                    const selectedCount = inGridCount[cat];
-                    const totalCount = earnedCount + selectedCount;
+                    const selectedCount = fin(inGridCount[cat]);
+                    const totalCount = fin(earnedCount + selectedCount);
                     general[cat] = {
                         earned,
                         earnedCount,
@@ -2381,9 +2392,9 @@ function getLangGroup(course) {
                         current,
                         target,
                         targetCount,
-                        cap: cat === '系選修' ? capElective : num(creditConfig.cap && creditConfig.cap[cat], 0),
-                        remaining: Math.max(0, target - current),
-                        remainingCount: Math.max(0, targetCount - totalCount),
+                        cap: fin(cat === '系選修' ? capElective : num(creditConfig.cap && creditConfig.cap[cat], 0)),
+                        remaining: fin(Math.max(0, target - current)),
+                        remainingCount: fin(Math.max(0, targetCount - totalCount)),
                         isNeeded
                     };
                 });
@@ -2391,23 +2402,23 @@ function getLangGroup(course) {
                 // 通識三大領域
                 const areas = {};
                 GEN_AREAS.forEach(a => {
-                    const earned = earnedAreaFor(a);
-                    const min = num(creditConfig.minArea[a], 0);
+                    const earned = fin(earnedAreaFor(a));
+                    const min = fin(creditConfig.minArea[a]);
                     areas[a] = {
                         earned,
-                        inGrid: inGridArea[a],
-                        count: inGridAreaCount[a],
-                        current: earned + inGridArea[a],
+                        inGrid: fin(inGridArea[a]),
+                        count: fin(inGridAreaCount[a]),
+                        current: fin(earned + inGridArea[a]),
                         min,
-                        remaining: Math.max(0, min - (earned + inGridArea[a]))
+                        remaining: fin(Math.max(0, min - (earned + inGridArea[a])))
                     };
                 });
 
-                const T = GEN_AREAS.reduce((s, a) => s + areas[a].current, 0);
-                const targetGen = num(creditConfig.target['通識'], 0);
-                const D_total = Math.max(0, targetGen - T);
-                const D_min = GEN_AREAS.reduce((s, a) => s + Math.max(0, areas[a].min - areas[a].current), 0);
-                const F = D_total - D_min;
+                const T = fin(GEN_AREAS.reduce((s, a) => s + areas[a].current, 0));
+                const targetGen = fin(creditConfig.target['通識']);
+                const D_total = fin(Math.max(0, targetGen - T));
+                const D_min = fin(GEN_AREAS.reduce((s, a) => s + Math.max(0, areas[a].min - areas[a].current), 0));
+                const F = fin(D_total - D_min);
 
                 GEN_AREAS.forEach(a => {
                     const x = areas[a].current;
@@ -2425,7 +2436,7 @@ function getLangGroup(course) {
                 const gen = {
                     total: T,
                     target: targetGen,
-                    remaining: Math.max(0, targetGen - T),
+                    remaining: fin(Math.max(0, targetGen - T)),
                     D_total, D_min, F,
                     areas
                 };
@@ -2436,49 +2447,52 @@ function getLangGroup(course) {
                     const c = num(creditConfig.cap && creditConfig.cap[cat], 0);
                     if (c > 0) return c;
                     // ⚠ 0 = 未設上限 → 以實際採計額為限（不可視為上限 0 而將學分歸零）
-                    if (cat === '系選修') return capElective > 0 ? capElective : elective.total;
-                    if (cat === CATEGORY_OUT_ELECTIVE) return capOut > 0 ? capOut : elective.E_out_raw;
-                    return num(creditConfig.target[cat], 0);   // 其他類別：上限 = 畢業門檻
+                    if (cat === '系選修') return capElective > 0 ? capElective : fin(elective.total);
+                    if (cat === CATEGORY_OUT_ELECTIVE) return capOut > 0 ? capOut : fin(elective.E_out_raw);
+                    return num(creditConfig.target && creditConfig.target[cat], 0);   // 其他類別：上限 = 畢業門檻
                 };
                 const parts = [];
                 let total = 0, earnedTotal = 0, inGridTotal = 0;
                 CATEGORIES.forEach(cat => {
                     const g = general[cat];
-                    const cap = capOf(cat);
+                    const cap = fin(capOf(cat));
                     let eff, earned, ing, over;
                     if (cat === '系選修') {
-                        eff = electiveTotal;                       // 已含系外採計上限
-                        earned = Math.min(elective.earnedIn, cap);
-                        ing = Math.max(0, eff - earned);
+                        eff = fin(electiveTotal);                       // 已含系外採計上限
+                        earned = fin(Math.min(elective.earnedIn, cap));
+                        ing = fin(Math.max(0, eff - earned));
                         // 超修扣除 = (系內 + 系外未採計) − 實際採計額
-                        over = Math.max(0, (elective.E_in + elective.E_out_raw) - eff);
+                        over = fin(Math.max(0, (elective.E_in + elective.E_out_raw) - eff));
                     } else {
-                        eff = Math.min(g.current, cap);
-                        earned = Math.min(g.earned, cap);
-                        ing = Math.max(0, eff - earned);
-                        over = Math.max(0, g.current - cap);
+                        eff = fin(Math.min(g.current, cap));
+                        earned = fin(Math.min(g.earned, cap));
+                        ing = fin(Math.max(0, eff - earned));
+                        over = fin(Math.max(0, g.current - cap));
                     }
-                    total += eff;
-                    earnedTotal += earned;
-                    inGridTotal += ing;
+                    total = fin(total + eff);
+                    earnedTotal = fin(earnedTotal + earned);
+                    inGridTotal = fin(inGridTotal + ing);
                     parts.push({ cat, eff, earned, inGrid: ing, cap, over });
                 });
                 // 通識
-                const genCap = capOf('通識');
-                const genEff = Math.min(gen.total, genCap);
-                const genEarned = Math.min(
-                    GEN_AREAS.reduce((s, a) => s + areas[a].earned, 0), genCap);
-                total += genEff;
-                earnedTotal += genEarned;
-                inGridTotal += Math.max(0, genEff - genEarned);
-                parts.push({ cat: '通識', eff: genEff, earned: genEarned, inGrid: Math.max(0, genEff - genEarned), cap: genCap, over: Math.max(0, gen.total - genCap) });
+                const genCap = fin(capOf('通識'));
+                const genEff = fin(Math.min(gen.total, genCap));
+                const genEarned = fin(Math.min(
+                    GEN_AREAS.reduce((s, a) => s + areas[a].earned, 0), genCap));
+                total = fin(total + genEff);
+                earnedTotal = fin(earnedTotal + genEarned);
+                inGridTotal = fin(inGridTotal + Math.max(0, genEff - genEarned));
+                parts.push({ cat: '通識', eff: genEff, earned: genEarned, inGrid: fin(Math.max(0, genEff - genEarned)), cap: genCap, over: fin(Math.max(0, gen.total - genCap)) });
 
                 const totalStats = {
-                    target: totalTarget,
-                    total: total,
-                    remaining: Math.max(0, totalTarget - total),
+                    target: fin(totalTarget),
+                    total: fin(total),
+                    remaining: fin(Math.max(0, totalTarget - total)),
                     earnedTotal, inGridTotal,
-                    overTotal: parts.reduce((s, p) => s + p.over, 0),
+                    // ⚠ 別名：對外輸出的語意化欄位（已修學分 / 課表內選課學分）一律經 fin() 保證有限數值
+                    earned: earnedTotal,
+                    inGrid: inGridTotal,
+                    overTotal: fin(parts.reduce((s, p) => s + p.over, 0)),
                     parts
                 };
 
@@ -3776,6 +3790,10 @@ function getLangGroup(course) {
             const elective = creditStats.elective;
             const totalStats = creditStats.totalStats;
 
+            // ⚠ 畢業達標判定：必須「有設定目標」且「有效總學分 ≥ 目標」才算達標
+            //   （禁止只以 remaining <= 0 反向判斷：target = 0 或數值異常時會誤判為已達標）
+            const gradReached = totalStats.target > 0 && totalStats.total >= totalStats.target;
+
             const genNote = (() => {
                 // ⚠ 一律以「有效學分（已修 + 課表內）」= gen.areas[a].current 為唯一計算基準，
                 //    與上方方塊顯示的數字 100% 同步
@@ -3910,14 +3928,14 @@ function getLangGroup(course) {
                                                                 {totalStats.total}
                                                                 <span className="text-[12px] font-semibold text-slate-400"> / {totalStats.target}</span>
                                                             </span>
-                                                            <span className={`text-[10px] font-bold ${totalStats.remaining > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
-                                                                {totalStats.remaining > 0 ? `還差 ${totalStats.remaining} 學分` : '已達總畢業學分 ✓'}
+                                                            <span className={`text-[10px] font-bold ${gradReached ? 'text-emerald-600' : 'text-amber-600'}`}>
+                                                                {gradReached ? '已達總畢業學分 ✓' : `還差 ${totalStats.remaining} 學分`}
                                                             </span>
                                                         </div>
                                                         <div className="mt-1.5 h-2 rounded-full bg-slate-200/80 overflow-hidden">
                                                             <div
-                                                                className={`h-full rounded-full transition-all duration-500 ${totalStats.remaining > 0 ? 'bg-blue-500' : 'bg-emerald-500'}`}
-                                                                style={{ width: `${totalStats.target > 0 ? Math.min(100, Math.round((totalStats.total / totalStats.target) * 100)) : 0}%` }}
+                                                                className={`h-full rounded-full transition-all duration-500 ${gradReached ? 'bg-emerald-500' : 'bg-blue-500'}`}
+                                                                style={{ width: `${totalStats.target > 0 ? Math.min(100, Math.max(0, Math.round((totalStats.total / totalStats.target) * 100))) : 0}%` }}
                                                             ></div>
                                                         </div>
                                                         <div className="mt-1.5 text-[9px] text-slate-500 leading-snug">
