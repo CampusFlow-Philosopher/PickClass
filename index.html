@@ -953,6 +953,264 @@ function getLangGroup(course) {
             return keys;
         };
 
+        /* ---------- 個人檔匯入輔助純函式（模組層級，方便單測與除錯） ---------- */
+
+        // 學期字串正規化：'115-1' / '115上' / '115_1' / 'NQU_115_1' → '115-1'
+        const normalizeSemesterToken = (raw) => {
+            if (raw === null || raw === undefined) return '';
+            let s = String(raw).normalize('NFKC').trim();
+            if (!s) return '';
+            s = s.replace(/上/g, '-1').replace(/下/g, '-2');
+            const m = s.match(/(\d{3})\s*[-_第]?\s*([12])/);
+            if (!m) return '';
+            return m[1] + '-' + m[2];
+        };
+
+        // 依學期字串找出對應的學期物件（比對 shortLabel / label / id）
+        const matchTermBySemester = (rawSemester, terms) => {
+            const key = normalizeSemesterToken(rawSemester);
+            if (!key) return null;
+            const list = Array.isArray(terms) ? terms : [];
+            for (const t of list) {
+                if (!t) continue;
+                const fields = [t.shortLabel, t.label, t.id];
+                for (const f of fields) {
+                    if (!f) continue;
+                    if (normalizeSemesterToken(f) === key) return t;
+                }
+            }
+            return null;
+        };
+
+        // 課程的所有時段鍵（'day-slot'），與 grid 的 key 格式一致
+        const courseSlotKeys = (course) => {
+            const out = [];
+            if (!course || !Array.isArray(course.schedules)) return out;
+            course.schedules.forEach(sc => {
+                if (!sc || sc.day === undefined || sc.day === null) return;
+                (sc.slots || []).forEach(sl => {
+                    if (sl === undefined || sl === null) return;
+                    out.push(String(sc.day) + '-' + String(sl));
+                });
+            });
+            return out;
+        };
+
+        // 是否為同一學系（含模糊比對：資工系 ≡ 資訊工程學系）
+        const isSameDepartment = (dept, studentDept) => {
+            if (!dept || !studentDept) return false;
+            if (dept === studentDept) return true;
+            const a = normalizeDeptName(dept);
+            const b = normalizeDeptName(studentDept);
+            if (!a || !b) return false;
+            if (a === b) return true;
+            if (a.indexOf(b) !== -1 || b.indexOf(a) !== -1) return true;
+            let i = 0;
+            for (let j = 0; j < a.length && i < b.length; j++) {
+                if (a[j] === b[i]) i++;
+            }
+            return i === b.length;
+        };
+
+        /**
+         * 規劃「修課中課程」要排入哪一門課 / 進哪個備選暫存區（純函式，不修改傳入物件）
+         *   三級分流：
+         *     1. 唯一命中且無衝堂 → 直接排入課表（placed）
+         *     2. 命中多筆（同名多班別）或發生衝堂／無時段 → 一律進備選暫存區（toBackup）
+         *     3. 課程庫查無此課 → 略過（unmatched）
+         * @param {Array}  inProgressItems 修課中課程 [{ name, semester, ... }]
+         * @param {Array}  termDb          目標學期的課程庫
+         * @param {string} studentDept     學生學系（同名多班別時限縮本系用）
+         * @param {Object} existingRecord  { courses, grid, backupList }（預設皆空）
+         * @returns {Object} { courses, grid, backupList, stats: { placed, toBackup, skippedExisting, unmatched } }
+         */
+        const planInProgressAutoFill = (inProgressItems, termDb, studentDept, existingRecord) => {
+            const rec = existingRecord || {};
+            const srcCourses = rec.courses || {};
+            const srcGrid = rec.grid || {};
+            const srcBackup = Array.isArray(rec.backupList) ? rec.backupList : [];
+            const courses = { ...srcCourses };
+            const grid = { ...srcGrid };
+            const backupList = srcBackup.slice();
+            const stats = { placed: 0, toBackup: 0, skippedExisting: 0, unmatched: 0 };
+
+            const items = Array.isArray(inProgressItems) ? inProgressItems : [];
+            const db = Array.isArray(termDb) ? termDb : [];
+            const dept = (studentDept || '').trim();
+
+            // 已佔用的時段（避免衝堂；含同批次剛排入的課）
+            const occupied = new Set();
+            Object.keys(srcGrid).forEach(k => occupied.add(k));
+            Object.keys(srcCourses).forEach(uid => {
+                courseSlotKeys(srcCourses[uid]).forEach(k => occupied.add(k));
+            });
+
+            // 備選暫存區去重鍵：優先課程代碼，其次 name + department + times
+            const backupKeyOf = (c) => {
+                if (!c) return '';
+                const code = c.courseCode ? String(c.courseCode).trim() : '';
+                if (code) return 'code:' + code;
+                const times = courseSlotKeys(c).slice().sort().join(',');
+                return 'ndt:' + normalizeCourseName(c.name) + '|' + ((c.department) || '') + '|' + times;
+            };
+            const backupKeys = new Set(backupList.map(backupKeyOf));
+            const pushBackup = (c) => {
+                const k = backupKeyOf(c);
+                if (!k || backupKeys.has(k)) return false;
+                backupKeys.add(k);
+                backupList.push({ ...c, uid: c.uid || c.id, id: c.id || c.uid });
+                return true;
+            };
+
+            // 冪等防重複：已排入課表的同名課程不再重複排入
+            const isPlaced = (name) => {
+                const key = normalizeCourseName(name);
+                if (!key) return false;
+                return Object.keys(courses).some(uid => normalizeCourseName(courses[uid] && courses[uid].name) === key);
+            };
+
+            items.forEach(item => {
+                if (!item || !item.name) { stats.unmatched++; return; }
+                const key = normalizeCourseName(item.name);
+                if (!key) { stats.unmatched++; return; }
+                if (isPlaced(item.name)) { stats.skippedExisting++; return; }
+
+                const hits = db.filter(c => c && normalizeCourseName(c.name) === key);
+                if (!hits.length) { stats.unmatched++; return; }
+
+                // 命中多筆：先篩本系（本系唯一時採用），否則維持原命中清單（不猜測）
+                let candidates = hits;
+                if (hits.length > 1 && dept) {
+                    const deptHits = hits.filter(c => isSameDepartment((c && c.department) || (c && c.baseDept), dept));
+                    if (deptHits.length === 1) candidates = deptHits;
+                }
+
+                // 命中多筆 → 不做二次判斷，全部進備選暫存區
+                if (candidates.length > 1) {
+                    candidates.forEach(c => pushBackup(c));
+                    stats.toBackup++;
+                    return;
+                }
+
+                const cand = candidates[0];
+                const keys = courseSlotKeys(cand);
+                const hasTime = keys.length > 0;
+                const conflict = keys.some(k => occupied.has(k));
+
+                // 無時段或與既有課表衝堂 → 進備選暫存區（不覆蓋原課表）
+                if (!hasTime || conflict) {
+                    pushBackup(cand);
+                    stats.toBackup++;
+                    return;
+                }
+
+                // 唯一命中且無衝堂 → 直接排入課表
+                const uid = cand.uid || cand.id;
+                if (!uid) { pushBackup(cand); stats.toBackup++; return; }
+                // 防呆：同一 uid 已被其他課程佔用 → 不覆蓋，改進備選
+                if (courses[uid] && normalizeCourseName(courses[uid].name) !== key) {
+                    pushBackup(cand);
+                    stats.toBackup++;
+                    return;
+                }
+                const record = { ...cand, uid, id: cand.id || uid, baseDept: cand.baseDept || '' };
+                courses[uid] = record;
+                (record.schedules || []).forEach(sc => {
+                    const slots = [...(sc.slots || [])].sort((a, b) => a - b);
+                    slots.forEach((sl, i) => {
+                        grid[String(sc.day) + '-' + String(sl)] = {
+                            uid: uid,
+                            dayId: sc.day,
+                            startSlot: slots[0],
+                            spanIndex: i + 1,
+                            totalSpan: slots.length
+                        };
+                    });
+                });
+                keys.forEach(k => occupied.add(k));
+                stats.placed++;
+            });
+
+            return { courses, grid, backupList, stats };
+        };
+
+        /**
+         * 選修採計計算（純函式）：系內 + 系外(上限) → 總採計(上限)
+         *   ⚠ 上限 0 = 未設上限 → 直接採計原值（不可用 Math.min(0, …) 將有效學分歸零）
+         */
+        const calcElectiveCredits = (opts) => {
+            const o = opts || {};
+            const capOut = num(o.capOut, 0);
+            const capElective = num(o.capElective, 0);
+            const minElective = num(o.minElective, 0);
+            const earnedIn = num(o.earnedIn, 0);
+            const earnedOut = num(o.earnedOut, 0);
+            const inIn = num(o.inIn, 0);
+            const inOut = num(o.inOut, 0);
+
+            const E_in = earnedIn + inIn;                 // 系內有效學分
+            const E_out_raw = earnedOut + inOut;           // 系外有效學分（未採計）
+            const E_out = capOut > 0 ? Math.min(E_out_raw, capOut) : E_out_raw;                     // 系外採計上限
+            const total = capElective > 0 ? Math.min(capElective, E_in + E_out) : (E_in + E_out);   // 選修總採計學分
+
+            return {
+                E_in, E_out, E_out_raw, capOut, capElective, minElective,
+                total,
+                earnedIn, earnedOut,
+                inIn, inOut,
+                overOut: capOut > 0 ? Math.max(0, E_out_raw - capOut) : 0,           // 系外超修（不計入）
+                overTotal: capElective > 0 ? Math.max(0, E_in + E_out - capElective) : 0,  // 選修總超修（不計入）
+                isFulfilled: total >= minElective
+            };
+        };
+
+        /**
+         * 匯入個人檔 JSON 的 targets → 套用至畢業門檻設定（回傳更新後的設定）
+         *   - 選修拆分：系內最低門檻（系選修_系內） / 系外採計上限（系選修_系外上限）
+         *   - 選修總上限：JSON 明確提供（系選修總上限 / 系選修上限）則採之；
+         *     否則自動推算 = 系內門檻 + 系外採計上限（例 37 + 12 = 49）
+         */
+        const applyImportedTargets = (baseConfig, importedTargets) => {
+            const next = baseConfig;
+            const t = importedTargets || {};
+            next.target = { ...next.target };
+            next.minArea = { ...next.minArea };
+            next.targetCount = { ...next.targetCount };
+            next.cap = { ...next.cap };
+
+            CATEGORIES.forEach(cat => {
+                if (cat === '體育') return;          // 體育以「門數」計算（見下方）
+                if (t[cat] !== undefined) next.target[cat] = Math.max(0, num(t[cat], 0));
+            });
+
+            // 選修拆分：系內最低門檻 / 系外採計上限
+            if (t['系選修_系內'] !== undefined) next.target['系選修'] = Math.max(0, num(t['系選修_系內'], 0));
+            if (t['系選修_系外上限'] !== undefined) next.cap[CATEGORY_OUT_ELECTIVE] = Math.max(0, num(t['系選修_系外上限'], 0));
+
+            // 選修總上限：JSON 明確提供則採之；否則由「系內門檻 + 系外採計上限」自動推算
+            const explicitCap = (t['系選修總上限'] !== undefined)
+                ? t['系選修總上限']
+                : (t['系選修上限'] !== undefined ? t['系選修上限'] : undefined);
+            if (explicitCap !== undefined) {
+                next.cap['系選修'] = Math.max(0, num(explicitCap, 0));
+            } else if (t['系選修_系內'] !== undefined || t['系選修_系外上限'] !== undefined) {
+                next.cap['系選修'] = Math.max(0, num(next.target['系選修'], 0) + num(next.cap[CATEGORY_OUT_ELECTIVE], 0));
+            }
+
+            // 總畢業學分目標
+            if (t['總畢業學分'] !== undefined) next.totalTarget = Math.max(0, num(t['總畢業學分'], 0));
+            // 體育：金大體育課為 0 學分 → 門檻值視為「門數」，學分門檻固定 0
+            if (t['體育'] !== undefined) next.targetCount['體育'] = Math.max(0, num(t['體育'], 0));
+            next.target['體育'] = 0;
+            if (t['國英文'] !== undefined) next.target['國英文'] = Math.max(0, num(t['國英文'], 0));
+            if (t['通識總學分'] !== undefined) next.target['通識'] = Math.max(0, num(t['通識總學分'], 0));
+            GEN_AREAS.forEach(a => {
+                const v = t[`通識_${a}`];
+                if (v !== undefined) next.minArea[a] = Math.max(0, num(v, 0));
+            });
+            return next;
+        };
+
         // 判斷設定是否「含有實際數值」
         //   false = 未設定（null / 全 0 / 全新設定）→ 不得自動補回任何學校的固定門檻
         const hasConfiguredValues = (cfg) => {
@@ -1224,7 +1482,7 @@ function getLangGroup(course) {
             // 目前學期（term.id，例如 NQU_115_1）
             const [semester, setSemester] = useState(FALLBACK_TERM_ID);
             // 各學期課表快照（供「對稱式雙向疊加」使用；key = term.id）
-            const [semDataMap, setSemDataMap] = useState({});
+            const [semesterSnapshots, setSemesterSnapshots] = useState({});
             // Phase 11：對稱式雙向疊加開關 —— 每個學期各自記憶（key = term.id）
             const [includeOtherMap, setIncludeOtherMap] = useState({});
             const includeOtherCredits = !!includeOtherMap[semester];
@@ -1698,7 +1956,7 @@ function getLangGroup(course) {
                     }
 
                     // 各學期課表快照（供「對稱式雙向疊加」使用）
-                    setSemDataMap(prev => {
+                    setSemesterSnapshots(prev => {
                         const next = { ...prev };
                         semesterOrder.forEach(k => {
                             const r = recs[k];
@@ -1841,7 +2099,7 @@ function getLangGroup(course) {
             const otherMeta = otherSemesterKey ? (semesterMetaMap[otherSemesterKey] || null) : null;
             // 疊加對象的顯示名稱（無配對學期 → 空字串，安全略過疊加）
             const otherLabel = otherMeta ? (otherMeta.short || '') : '';
-            const otherData = (otherSemesterKey && semDataMap[otherSemesterKey])
+            const otherData = (otherSemesterKey && semesterSnapshots[otherSemesterKey])
                 || { grid: {}, courses: {}, backupList: [] };
 
             const otherSelectedCourses = useMemo(() => {
@@ -2085,19 +2343,12 @@ function getLangGroup(course) {
                     ? num(officialMap['系選修_系外'], 0)
                     : (autoEarnMode ? (completedStats.byCategory[CATEGORY_OUT_ELECTIVE] || 0) : num(creditConfig.earned[CATEGORY_OUT_ELECTIVE] || 0, 0));
 
-                const E_in = earnedElectiveIn + inElectiveIn;              // 系內有效學分
-                const E_out_raw = earnedElectiveOut + inElectiveOut;       // 系外有效學分（未採計）
-                const E_out = Math.min(E_out_raw, capOut);                 // 系外採計上限
-                const electiveTotal = Math.min(capElective, E_in + E_out); // 選修總採計學分
-                const elective = {
-                    E_in, E_out, E_out_raw, capOut, capElective, minElective,
-                    total: electiveTotal,
+                const elective = calcElectiveCredits({
+                    capOut, capElective, minElective,
                     earnedIn: earnedElectiveIn, earnedOut: earnedElectiveOut,
-                    inIn: inElectiveIn, inOut: inElectiveOut,
-                    overOut: Math.max(0, E_out_raw - capOut),              // 系外超修（不計入）
-                    overTotal: Math.max(0, E_in + E_out - capElective),    // 選修總超修（不計入）
-                    isFulfilled: electiveTotal >= minElective
-                };
+                    inIn: inElectiveIn, inOut: inElectiveOut
+                });
+                const { electiveTotal } = elective;
 
                 // 一般類別
                 const general = {};
@@ -2184,8 +2435,9 @@ function getLangGroup(course) {
                 const capOf = (cat) => {
                     const c = num(creditConfig.cap && creditConfig.cap[cat], 0);
                     if (c > 0) return c;
-                    if (cat === '系選修') return capElective;
-                    if (cat === CATEGORY_OUT_ELECTIVE) return capOut;
+                    // ⚠ 0 = 未設上限 → 以實際採計額為限（不可視為上限 0 而將學分歸零）
+                    if (cat === '系選修') return capElective > 0 ? capElective : elective.total;
+                    if (cat === CATEGORY_OUT_ELECTIVE) return capOut > 0 ? capOut : elective.E_out_raw;
                     return num(creditConfig.target[cat], 0);   // 其他類別：上限 = 畢業門檻
                 };
                 const parts = [];
@@ -2525,7 +2777,7 @@ function getLangGroup(course) {
                 }
 
                 // 離開某學期時保留快照，供另一學期滾算學分 / 必修檢核使用（對稱）
-                setSemDataMap(m => ({ ...m, [semester]: { grid, courses, backupList } }));
+                setSemesterSnapshots(m => ({ ...m, [semester]: { grid, courses, backupList } }));
 
                 let next = null;
                 try {
@@ -2555,7 +2807,7 @@ function getLangGroup(course) {
                     console.error("清空另一學期存檔失敗", e);
                 }
                 const empty = { grid: {}, courses: {}, backupList: [] };
-                setSemDataMap(m => ({ ...m, [otherKey]: empty }));
+                setSemesterSnapshots(m => ({ ...m, [otherKey]: empty }));
                 triggerToast(`已清空${meta.short}課表的舊存檔`, 'info');
             }, [otherSemesterKey, otherMeta, triggerToast]);
 
@@ -2976,7 +3228,7 @@ function getLangGroup(course) {
             /* ---------- 4.10b 歷年已修課程清單（成績單） ---------- */
 
             // 匯入 Gemini 產生的 user_profile_template.json
-            const handleImportProfileJSON = useCallback(() => {
+            const handleImportProfileJSON = useCallback(async () => {
                 const text = (profileJson || '').trim();
                 if (!text) {
                     triggerToast('請先貼上成績單 JSON', 'error');
@@ -3028,36 +3280,13 @@ function getLangGroup(course) {
 
                 // 套用畢業門檻
                 const t = parsed.targets || {};
-                setCreditConfig(c => {
-                    const next = migrateCreditConfig(c);
-                    next.target = { ...next.target };
-                    next.minArea = { ...next.minArea };
-                    next.targetCount = { ...next.targetCount };
-                    CATEGORIES.forEach(cat => {
-                        if (cat === '體育') return;          // 體育以「門數」計算（見下方）
-                        if (t[cat] !== undefined) next.target[cat] = Math.max(0, num(t[cat], 0));
-                    });
-                    // 選修拆分：系內最低門檻 / 系外採計上限
-                    if (t['系選修_系內'] !== undefined) next.target['系選修'] = Math.max(0, num(t['系選修_系內'], 0));
-                    if (t['系選修_系外上限'] !== undefined) next.cap[CATEGORY_OUT_ELECTIVE] = Math.max(0, num(t['系選修_系外上限'], 0));
-                    if (t['系選修上限'] !== undefined) next.cap['系選修'] = Math.max(0, num(t['系選修上限'], 0));
-                    // 總畢業學分目標
-                    if (t['總畢業學分'] !== undefined) next.totalTarget = Math.max(0, num(t['總畢業學分'], 0));
-                    // 體育：金大體育課為 0 學分 → 門檻值視為「門數」，學分門檻固定 0
-                    if (t['體育'] !== undefined) next.targetCount['體育'] = Math.max(0, num(t['體育'], 0));
-                    next.target['體育'] = 0;
-                    if (t['國英文'] !== undefined) next.target['國英文'] = Math.max(0, num(t['國英文'], 0));
-                    if (t['通識總學分'] !== undefined) next.target['通識'] = Math.max(0, num(t['通識總學分'], 0));
-                    GEN_AREAS.forEach(a => {
-                        const v = t[`通識_${a}`];
-                        if (v !== undefined) next.minArea[a] = Math.max(0, num(v, 0));
-                    });
-                    return next;
-                });
+                setCreditConfig(c => applyImportedTargets(migrateCreditConfig(c), t));
 
                 // 修習中課程（審核表標記）：不計入 officialEarned、不視為已修畢、不視為待重修
+                //   ⚠ 保留 semester（民國學年期，例 "115-1"）→ 供自動對應目標學期使用
                 const inProgress = Array.isArray(parsed.inProgressCourses)
                     ? parsed.inProgressCourses.filter(c => c && c.name).map(c => ({
+                        semester: String(c.semester || '').trim(),
                         name: String(c.name).trim(),
                         semesterHint: String(c.semesterHint || '').trim(),
                         credits: Math.max(0, num(c.credits, 0)),
@@ -3097,30 +3326,185 @@ function getLangGroup(course) {
                 if (deptAligned) setDepartment(nextDept);
                 // ⚠ 標記「剛匯入」→ 舊存檔還原流程不得覆蓋本次匯入結果
                 justImportedRef.current = true;
-                // 命中 manifest 學校 → 自動切換至該校預設學期（觸發載入該校課表 JSON）
-                if (schoolHit) {
-                    const targetTerm = schoolHit.defaultTerm
-                        || (Array.isArray(schoolHit.terms) && schoolHit.terms[0] && schoolHit.terms[0].id);
-                    if (targetTerm) setSemester(targetTerm);
-                }
                 setSkipCatalogPrompt(false);
                 setProfileJson('');
 
+                /* ---------- 修課中課程 → 依 semester 自動對應目標學期並三級分流 ---------- */
+                const termList = (schoolHit && Array.isArray(schoolHit.terms)) ? schoolHit.terms : [];
+
+                // 學期中繼資料（以命中學校的 manifest terms 為準）
+                const metaOfTerm = (termId) => {
+                    const t = termList.find(x => x && x.id === termId);
+                    if (!t) return null;
+                    return {
+                        id: t.id,
+                        file: t.file || '',
+                        storageKey: t.storageKey || (STORAGE_KEY + '_' + t.id),
+                        label: t.label || t.id,
+                        short: t.shortLabel || t.label || t.id,
+                        defaultTitle: t.defaultTitle || t.label || t.id
+                    };
+                };
+
+                // 依 semester 分組修課中課程 → 目標學期（無 semester 或查無對應學期者略過不亂塞）
+                const groups = new Map();
+                inProgress.forEach(it => {
+                    const gTerm = matchTermBySemester(it.semester, termList);
+                    if (!gTerm || !gTerm.id) return;
+                    if (!groups.has(gTerm.id)) groups.set(gTerm.id, { term: gTerm, items: [] });
+                    groups.get(gTerm.id).items.push(it);
+                });
+
+                // 顯示學期：修課中課程所屬學期優先（已在目前學期則維持不動），否則用學校預設學期
+                const matchedTermIds = Array.from(groups.keys());
+                const displayTermId = matchedTermIds.length
+                    ? (matchedTermIds.indexOf(semester) !== -1 ? semester : matchedTermIds[0])
+                    : (schoolHit
+                        ? (schoolHit.defaultTerm || (termList[0] && termList[0].id) || '')
+                        : '');
+
+                // 切換學期：先寫回目前學期存檔，再載入目標學期存檔（避免舊課表殘留到新學期）
+                if (displayTermId && displayTermId !== semester) {
+                    const curMeta = (semesterMetaMap && semesterMetaMap[semester]) || metaOfTerm(semester);
+                    if (curMeta && curMeta.storageKey) {
+                        try {
+                            localStorage.setItem(curMeta.storageKey, JSON.stringify({
+                                title, grid: dataRef.current.grid, courses: dataRef.current.courses,
+                                backupList: backupRef.current, creditConfig, department, showExtended, userProfile,
+                                semester,
+                                updatedAt: new Date().toISOString()
+                            }));
+                        } catch (e) {
+                            console.error('切換學期存檔失敗', e);
+                        }
+                    }
+                    setSemesterSnapshots(m => ({ ...m, [semester]: { grid: dataRef.current.grid, courses: dataRef.current.courses, backupList: backupRef.current } }));
+
+                    const tMeta = metaOfTerm(displayTermId);
+                    let next = null;
+                    if (tMeta && tMeta.storageKey) {
+                        try {
+                            const raw = localStorage.getItem(tMeta.storageKey);
+                            next = raw ? JSON.parse(raw) : null;
+                        } catch (e) {
+                            console.error('讀取目標學期存檔失敗', e);
+                        }
+                    }
+                    setSemester(displayTermId);
+                    commitData({ grid: (next && next.grid) || {}, courses: (next && next.courses) || {} });
+                    commitBackup(Array.isArray(next && next.backupList) ? next.backupList : []);
+                    if (next && next.title) setTitle(next.title);
+                }
+
+                // 逐學期執行自動分流（課程庫載入 → 既有存檔 → 三級分流 → 寫回存檔 + 同步快照）
+                let autoPlaced = 0;
+                let autoToBackup = 0;
+                for (const [termId, group] of Array.from(groups.entries())) {
+                    const tMeta = metaOfTerm(termId);
+                    if (!tMeta) continue;
+                    try {
+                        // 1) 取得該學期課程庫（尚未快取則載入並寫入 dbCache）
+                        let db = dbCache.current[termId];
+                        if (!db && tMeta.file) {
+                            const res = await fetch(tMeta.file);
+                            if (!res.ok) throw new Error('HTTP ' + res.status);
+                            const data = await res.json();
+                            const list = Array.isArray(data)
+                                ? data
+                                : (Array.isArray(data && data.courses) ? data.courses : []);
+                            db = list.map(c => ({ ...c, uid: c.id, isCustom: false }));
+                            dbCache.current[termId] = db;
+                        }
+                        if (!db || !db.length) continue;
+
+                        // 2) 讀取該學期既有存檔（顯示中的學期取當前 state，其餘自 localStorage 讀取）
+                        const isCurrent = (termId === displayTermId);
+                        let existing = { courses: {}, grid: {}, backupList: [] };
+                        if (isCurrent) {
+                            existing = {
+                                courses: dataRef.current.courses,
+                                grid: dataRef.current.grid,
+                                backupList: backupRef.current
+                            };
+                        } else if (tMeta.storageKey) {
+                            try {
+                                const raw = localStorage.getItem(tMeta.storageKey);
+                                const rec = raw ? JSON.parse(raw) : null;
+                                if (rec) {
+                                    existing = {
+                                        courses: rec.courses || {},
+                                        grid: rec.grid || {},
+                                        backupList: Array.isArray(rec.backupList) ? rec.backupList : []
+                                    };
+                                }
+                            } catch (e) {
+                                console.error('讀取學期存檔失敗', e);
+                            }
+                        }
+
+                        // 3) 三級分流（唯一命中且無衝堂 → 課表；多筆命中／衝堂／無時段 → 備選；查無此課 → 略過）
+                        const result = planInProgressAutoFill(
+                            group.items,
+                            db,
+                            nextDept || department || '',
+                            existing
+                        );
+                        if (!result.stats.placed && !result.stats.toBackup) continue;
+                        autoPlaced += result.stats.placed;
+                        autoToBackup += result.stats.toBackup;
+
+                        // 4) 寫回該學期 localStorage 存檔 + 同步各學期快照（跨學期雙向疊加立即生效）
+                        let prevRec = {};
+                        try {
+                            const raw = localStorage.getItem(tMeta.storageKey);
+                            prevRec = (raw ? JSON.parse(raw) : null) || {};
+                        } catch (e) { prevRec = {}; }
+                        try {
+                            localStorage.setItem(tMeta.storageKey, JSON.stringify({
+                                ...prevRec,
+                                title: prevRec.title || tMeta.defaultTitle,
+                                grid: result.grid,
+                                courses: result.courses,
+                                backupList: result.backupList,
+                                semester: termId,
+                                updatedAt: new Date().toISOString()
+                            }));
+                        } catch (e) {
+                            console.error('寫入學期存檔失敗', e);
+                        }
+                        setSemesterSnapshots(m => ({
+                            ...m,
+                            [termId]: { grid: result.grid, courses: result.courses, backupList: result.backupList }
+                        }));
+                        if (isCurrent) {
+                            commitData({ grid: result.grid, courses: result.courses });
+                            commitBackup(result.backupList);
+                        }
+                    } catch (e) {
+                        console.error('修課中課程自動排課失敗：' + termId, e);
+                    }
+                }
+
                 // 體育門檻異常偵測（舊 JSON 常把門數寫成 4）
                 const peImported = (t['體育'] !== undefined && t['體育'] !== null) ? num(t['體育'], 0) : null;
+                const autoSummary = (autoPlaced + autoToBackup > 0)
+                    ? `；修課中自動排入 ${autoPlaced} 門、進備選 ${autoToBackup} 門`
+                    : '';
                 if (peImported !== null && peImported !== 2) {
                     setPeTargetWarning(peImported);
-                    triggerToast(`已匯入 ${list.length} 筆課程；偵測到體育門檻為 ${peImported} 門，請確認是否修正為校方標準 2 門`, 'error');
+                    triggerToast(`已匯入 ${list.length} 筆課程；偵測到體育門檻為 ${peImported} 門，請確認是否修正為校方標準 2 門${autoSummary}`, 'error');
                 } else {
                     setPeTargetWarning(null);
-                    triggerToast(`已匯入 ${list.length} 筆歷年已修課程，學分缺口已重新計算`, 'info');
+                    triggerToast(`已匯入 ${list.length} 筆歷年已修課程${autoSummary}，學分缺口已重新計算`, 'info');
                 }
                 if (deptAligned) {
                     triggerToast(`已自動對齊學校「${nextSchool}」與系所「${nextDept}」`, 'info');
                 } else if (!schoolHit) {
                     triggerToast(`尚未收錄「${nextSchool}」的課表，請於右側提示卡提供課表資料`, 'error');
                 }
-            }, [profileJson, triggerToast, userProfile.school, departments, DB, schoolPool]);
+            }, [profileJson, triggerToast, userProfile.school, userProfile, departments, DB, schoolPool,
+                semester, semesterMetaMap, department, title, grid, courses, backupList, creditConfig, showExtended,
+                commitData, commitBackup]);
 
             const handleAddCompletedCourse = useCallback(() => {
                 const name = (newCompleted.name || '').trim();

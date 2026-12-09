@@ -6,7 +6,7 @@
 3. `targets`：填入該系畢業門檻；若文件未提供則填 `0`。
 4. `officialEarned`：若有畢業審核表，直接填入審核表上各類已取得學分（無則整塊填 `null`）。
 5. `pendingRequiredCourses`：尚未修習或未通過、仍須補修的必修課。
-6. `inProgressCourses`：本學期正在修習、尚未出成績的課程。
+6. `inProgressCourses`：本學期正在修習、尚未出成績的課程，務必填寫 `semester`（民國學年期，例 `"115-1"`）。
 7. `completedCourses`：所有已出成績的歷年修課紀錄（含未通過，`passed` 填 `false`）。
    - `category` 僅允許：`"院必修"`, `"系必修"`, `"系選修"`, `"系外選修"`, `"通識"`, `"體育"`, `"國英文"`, `"其他"`。
    - `subCategory`：僅當 `category` 為 `"通識"` 時填 `"人文"` / `"自然"` / `"社會"`，其餘填 `null`。
@@ -44,7 +44,7 @@
     { "name": "資料結構", "semesterHint": "2-2", "category": "系必修" }
   ],
   "inProgressCourses": [
-    { "name": "作業系統", "semesterHint": "3-1", "credits": 3, "category": "系必修" }
+    { "semester": "115-1", "name": "作業系統", "semesterHint": "3-1", "credits": 3, "category": "系必修" }
   ],
   "completedCourses": [
     { "semester": "114-1", "name": "程式設計", "category": "系必修", "subCategory": null, "credits": 3, "passed": true }
